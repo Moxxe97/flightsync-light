@@ -35,7 +35,7 @@ import MobileHomeMenu from './components/MobileHomeMenu';
 import MobileSectionHeader from './components/MobileSectionHeader';
 import { now, formatDate, timeSince } from '@flightsync/core/util';
 import { mergeImportedFlights } from '@flightsync/core/parsing/merge-flights';
-import { processPdfFile, normalizeFlightAirports } from '@flightsync/core/parsing';
+import { processPdfFile, normalizeFlightAirports, flightKey } from '@flightsync/core/parsing';
 import { rescoreAllFromOfps } from './utils/rescoreOfps';
 import HistoryTab from './components/tabs/HistoryTab';
 import ArchiveTab from './components/tabs/ArchiveTab';
@@ -958,9 +958,10 @@ export default function FlightSyncSystem() {
       finalFlights = incomingFlights;
       finalResidence = incoming.residence || [];
     } else {
-      const existingKeys = new Set(flights.map((f) => `${f.date}-${f.flightNumber}`));
+      // Same flight key as the reconcile and the OFP merge: "AC50" = "AC0050".
+      const existingKeys = new Set(flights.map(flightKey));
       const newFlights = incomingFlights
-        .filter((f) => !existingKeys.has(`${f.date}-${f.flightNumber}`))
+        .filter((f) => !existingKeys.has(flightKey(f)))
         .map((f) => ({ ...f, _lastModified: timestamp, _deviceId: deviceId }));
       finalFlights = [...flights, ...newFlights];
 

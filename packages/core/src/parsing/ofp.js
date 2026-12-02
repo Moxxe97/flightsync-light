@@ -308,8 +308,19 @@ export function parseOfp(text) {
   // ── 8. Confidence ─────────────────────────────────────────
   const conf = (dates.length ? 25 : 0) + (dep && arr ? 35 : 0) + (totalTime ? 25 : 0) + (gcDist ? 15 : 0);
 
+  // ── 8b. What the import review must look at ───────────────
+  // Nothing is invented (review of 2026-11-26): a missing date, route or block
+  // stays empty, and a flight log that could not be read (Canadian time from
+  // the 880 nm fallback) is flagged. Any of these drops confidence to Low.
+  const review = [];
+  if (!dates.length) review.push('no-date');
+  if (!dep || !arr) review.push('no-route');
+  if (!totalTime) review.push('no-block');
+  if (calcMethod.startsWith('international (880nm')) review.push('no-flight-log');
+  const confidence = review.length ? Math.min(conf, 45) : conf;
+
   // ── 9. Build flight objects ───────────────────────────────
-  const date = dates[0] ?? new Date().toISOString().slice(0,10);
+  const date = dates[0] ?? ''; // never "today": the review asks for it
 
   // id is a pure function of the OFP content (flight number + date + index) —
   // NOT Date.now() — so re-importing the same OFP yields the same id and updates
@@ -319,14 +330,15 @@ export function parseOfp(text) {
     id: `pdf-AC${num}-${date}-${i}`,
     date,
     flightNumber: `AC${num}`,
-    departure: dep || 'YUL',
-    arrival: arr || '???',
+    departure: dep || '',
+    arrival: arr || '',
     totalTime,
     canadianTime,
     distance: gcDist,
     canadianDistance,
     notes: `PDF OFP — ${canadianDistance}/${gcDist || '?'} nm (${gcDist > 0 ? ((canadianDistance/gcDist)*100).toFixed(1) : '?'}% Canadian) [${calcMethod}]`,
-    _confidence: conf,
+    _confidence: confidence,
+    _review: review,
   }));
 
   return warning ? { flights, warning } : { flights };

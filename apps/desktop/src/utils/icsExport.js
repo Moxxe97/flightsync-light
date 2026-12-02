@@ -14,26 +14,28 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // injection or aborting the whole export.
 function flightToICSEvent(flight) {
   if (!ISO_DATE_RE.test(flight.date)) return null;
-  const dateStr = flight.date.replace(/-/g, ''); // "20260311"
   const startHour = 8; // Default departure time (no actual time in OFP data)
   const durationMins = Math.round((flight.totalTime || 0) * 60);
 
-  const pad = (n) => String(n).padStart(2, '0');
-  const startDT = `${dateStr}T${pad(startHour)}0000Z`;
-  const endTotalMins = startHour * 60 + durationMins;
-  const endH = Math.floor(endTotalMins / 60) % 24;
-  const endM = endTotalMins % 60;
-  const endDT = `${dateStr}T${pad(endH)}${pad(endM)}00Z`;
+  // Real date arithmetic: a long flight ends on the next day (review
+  // 2026-11-26: 08:00Z + 16.5 h used to print 00:30Z on the start date).
+  const [y, m, d] = flight.date.split('-').map(Number);
+  const start = Date.UTC(y, m - 1, d, startHour, 0, 0);
+  const ics = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const startDT = ics(start);
+  const endDT = ics(start + durationMins * 60000);
 
   const summary = icsEscape(`✈️ ${flight.flightNumber} ${flight.departure}→${flight.arrival}`);
-  const canPct = flight.distance > 0
-    ? ((flight.canadianDistance / flight.distance) * 100).toFixed(1)
+  // Share of the flight TIME over Canada — the tax basis (ARC rule), not the
+  // distance share this used to print.
+  const canPct = flight.totalTime > 0
+    ? ((flight.canadianTime / flight.totalTime) * 100).toFixed(1)
     : '0';
   const description = icsEscape([
     `Flight: ${flight.flightNumber}`,
     `Route: ${flight.departure} → ${flight.arrival}`,
     `Total duration: ${flight.totalTime}h`,
-    `Canadian time: ${flight.canadianTime}h (${canPct}%)`,
+    `Canadian time: ${flight.canadianTime}h (${canPct}% of the flight time)`,
     `Distance GC: ${flight.distance || '?'} nm`,
     `Canadian distance: ${flight.canadianDistance || '?'} nm`,
     flight.notes ? `Notes: ${flight.notes}` : '',
