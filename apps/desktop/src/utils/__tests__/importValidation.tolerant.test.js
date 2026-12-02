@@ -6,6 +6,7 @@
 // the backup too.
 import { describe, it, expect } from 'vitest';
 import { parseBackupJson, toIsoDate, MAX_NOTES_LEN } from '../importValidation';
+import { buildBackupPayload } from '../driveBackup';
 
 const flight = (o = {}) => ({ id: 'f1', date: '2026-05-01', flightNumber: 'AC0871', totalTime: 13.3, canadianTime: 4, ...o });
 const drive = (o) => JSON.stringify({ schemaVersion: 1, exportedAt: '2026-11-20T10:00:00.000Z', flights: [], residence: [], settings: {}, ...o });
@@ -120,5 +121,18 @@ describe('parseBackupJson — archived years', () => {
     const { preview } = parseBackupJson(drive({ flights: [flight()] }));
     expect(preview.data.data.archives).toEqual([]);
     expect(preview.archivedYears).toBe(0);
+  });
+});
+
+// Paid block (2026-12-02): blockSource/scheduledBlock must survive a backup
+// round trip, or a restore brings back the pay-summary reminder and lets the
+// next OFP import overwrite the paid hours with the scheduled block.
+describe('paid-block fields in backups', () => {
+  it('keeps blockSource and scheduledBlock on live and archived flights', () => {
+    const f = { id: 'f1', date: '2026-10-04', flightNumber: 'AC0871', totalTime: 13.1, canadianTime: 3.9, blockSource: 'summary', scheduledBlock: 13.3 };
+    const payload = buildBackupPayload({ flights: [f], residence: [], settings: {}, archives: [{ year: '2025', flights: [{ ...f, id: 'a1', date: '2025-12-30' }], residence: [] }] });
+    const { preview } = parseBackupJson(JSON.stringify(payload));
+    expect(preview.data.data.flights[0]).toMatchObject({ blockSource: 'summary', scheduledBlock: 13.3 });
+    expect(preview.data.data.archives[0].flights[0]).toMatchObject({ blockSource: 'summary', scheduledBlock: 13.3 });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 
 const mobile = vi.hoisted(() => ({ value: false }));
 vi.mock('../../utils/useIsMobile', () => ({ useIsMobile: () => mobile.value }));
@@ -33,5 +33,18 @@ describe('ReconciliationModal row layout', () => {
     const row = screen.getByText('AC123').closest('[data-testid="recon-row"]');
     expect(row).not.toBeNull();
     expect(row.style.flexDirection).toBe('column');
+  });
+});
+
+// Owner's decision (2026-12-02): a flight added from the pay summary carries the
+// paid block, marked so a later OFP import keeps those hours and the month
+// counts as done for the pay-summary reminder.
+describe('ReconciliationModal adds flights with the paid block', () => {
+  it('marks every added flight as paid block from the summary', () => {
+    mobile.value = false;
+    const onConfirm = vi.fn();
+    render(<ReconciliationModal {...props} onConfirm={onConfirm} />);
+    fireEvent.click(screen.getByText(/Add selected/));
+    expect(onConfirm.mock.calls[0][0]).toEqual([expect.objectContaining({ totalTime: 1.5, blockSource: 'summary' })]);
   });
 });

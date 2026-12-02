@@ -8,6 +8,7 @@ export default function DataTab({
   setOfpModalFlightId,
   setDeleteConfirm,
   handlePdfImport,
+  handlePaidBlocks,
   notify,
   deviceId,
   archiveYears = [],
@@ -18,7 +19,7 @@ export default function DataTab({
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
       {!readOnly && (
-        <PdfImportCard onImport={handlePdfImport} notify={notify} storedFlights={flights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
+        <PdfImportCard onImport={handlePdfImport} onPaidBlocks={handlePaidBlocks} notify={notify} storedFlights={flights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
       )}
       <div className="card">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
@@ -73,7 +74,15 @@ export default function DataTab({
                       <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#a0aec0" }}>{f.date}</td>
                       <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#63b3ed", fontWeight: 500 }}>{f.flightNumber}</td>
                       <td style={{ padding: "10px 12px", fontSize: 13, color: "#a0aec0" }}>{f.departure} → {f.arrival}</td>
-                      <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#a0aec0" }}>{f.totalTime?.toFixed(1)}h</td>
+                      <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#a0aec0", whiteSpace: "nowrap" }}>
+                        {f.totalTime?.toFixed(1)}h
+                        {f.blockSource === 'summary' && (
+                          <span
+                            title={`Paid block from the pay summary${Number.isFinite(f.scheduledBlock) ? ` (scheduled ${f.scheduledBlock.toFixed(1)} h)` : ''}`}
+                            style={{ marginLeft: 6, fontSize: 9, letterSpacing: "0.06em", color: "#10b981", border: "1px solid #065f46", borderRadius: 4, padding: "1px 4px", verticalAlign: "middle" }}
+                          >PAID</span>
+                        )}
+                      </td>
                       <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#f59e0b" }}>{f.canadianTime?.toFixed(1)}h</td>
                       <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#10b981" }}>
                         {f.distance > 0 ? ((f.canadianDistance / f.distance) * 100).toFixed(0) : 0}%

@@ -10,7 +10,8 @@ import {
 import { isMobilePlatform, getPlatform } from './utils/platform';
 import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
-import { selectDisplayData, archiveYearList, adjacentYear } from './utils/archiveView';
+import { selectDisplayData, archiveYearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
+import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
 import ConfirmModal from './components/ConfirmModal';
@@ -18,7 +19,7 @@ import BoardingPassModal from './components/BoardingPassModal';
 const OFPModal = lazy(() => import('./components/OFPModal'));
 import DayPanel from './components/DayPanel';
 import { getAllOFPFlightIds, getAllBoardingPassInfo, getArchiveYear, getOFP } from '@flightsync/core/idb';
-import { listArchiveYears, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears } from './utils/archiveStore';
+import { listArchiveYears, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
 import { backupYearToDrive, backupAllYears, restoreAllFromDrive } from './utils/driveArchive';
 import { parseBackupJson, sanitizeStoredRows, isValidFlight } from './utils/importValidation';
 import { wipeLocalData } from './utils/wipeDevice';
@@ -1090,6 +1091,40 @@ export default function FlightSyncSystem() {
     refreshOFPIds();
   }, [flights, deviceId, notify, refreshOFPIds]);
 
+  // ─── PAID BLOCK FROM A PAY SUMMARY ───────────────────
+  // Owner's decision (2026-12-02): the summary's actual paid block replaces the
+  // OFP's scheduled block as a flight's hours (Canadian share kept). Live rows
+  // are updated in place; rows the auto-archive already filed away (December's
+  // summary arrives in January) are updated in the archive store.
+  const handlePaidBlocks = useCallback(async (updates) => {
+    if (!updates?.length) return;
+    const timestamp = now();
+    const byId = new Map(updates.map((u) => [u.id, { ...u, _lastModified: timestamp, _deviceId: deviceId }]));
+    const liveIds = new Set(flights.map((f) => f.id));
+    setFlights((prev) => {
+      const next = prev.map((f) => byId.get(f.id) || f);
+      storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(next));
+      return next;
+    });
+    const archived = [...byId.values()].filter((u) => !liveIds.has(u.id));
+    if (archived.length) {
+      try {
+        await updateArchivedFlights(archived);
+        await loadArchives();
+      } catch (err) {
+        notify(`Could not update the archived flights: ${err?.message || err}`, 'error');
+      }
+    }
+  }, [flights, deviceId, notify, loadArchives]);
+
+  // Months whose pay summary is due but not imported (their hours are still the
+  // scheduled block) — the Dashboard reminder.
+  const pendingSummaryMonths = useMemo(
+    () => pendingPaySummaryMonths(flightsIncludingArchived(flights, archiveYears), new Date()),
+    [flights, archiveYears],
+  );
+  const openPaySummaryImport = () => { if (isMobile) openSection('data'); else setActiveTab('data'); };
+
   // ─── RE-SCORE FROM STORED OFPs ───────────────────────
   // Re-parse every flight's stored OFP and refresh its geo-derived tax fields
   // (canadianDistance/canadianTime) — used after a geo-model change (e.g. the
@@ -1182,6 +1217,8 @@ export default function FlightSyncSystem() {
           exportToCSV={exportToCSV}
           handleImportClick={handleImportClick}
           readOnly={isArchiveView}
+          pendingSummaryMonths={isArchiveView ? [] : pendingSummaryMonths}
+          onImportSummary={openPaySummaryImport}
         />
       )}
 
@@ -1239,6 +1276,7 @@ export default function FlightSyncSystem() {
           setOfpModalFlightId={setOfpModalFlightId}
           setDeleteConfirm={setDeleteConfirm}
           handlePdfImport={handlePdfImport}
+          handlePaidBlocks={handlePaidBlocks}
           notify={notify}
           deviceId={deviceId}
           archiveYears={archiveYears}

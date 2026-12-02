@@ -9,6 +9,7 @@ const PdfDropZone = lazy(() => import('./PdfDropZone'));
 // uses a grid `gap`, so it passes none; the Data page passes a marginBottom.
 export default function PdfImportCard({
   onImport,
+  onPaidBlocks,
   notify,
   storedFlights,
   archiveYears,
@@ -26,7 +27,7 @@ export default function PdfImportCard({
         {subtitle}
       </p>
       <Suspense fallback={<div style={{ padding: 24, textAlign: "center", color: "#475569", fontSize: 12 }}>Loading PDF module…</div>}>
-        <PdfDropZone onImport={onImport} notify={notify} storedFlights={storedFlights} archiveYears={archiveYears} deviceId={deviceId} />
+        <PdfDropZone onImport={onImport} onPaidBlocks={onPaidBlocks} notify={notify} storedFlights={storedFlights} archiveYears={archiveYears} deviceId={deviceId} />
       </Suspense>
     </div>
   );

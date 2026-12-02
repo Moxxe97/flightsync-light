@@ -3,6 +3,7 @@ import { formatDate } from '@flightsync/core/util';
 import { useIsMobile } from '../../utils/useIsMobile';
 import { tallyResidence } from '../../utils/residence';
 import { residencyProgress, residencyThresholdDays } from '../../utils/residencyThreshold';
+import PaySummaryReminder from '../PaySummaryReminder';
 
 export default function DashboardTab({
   flights,
@@ -23,6 +24,8 @@ export default function DashboardTab({
   exportToCSV,
   handleImportClick,
   readOnly = false,
+  pendingSummaryMonths = [],
+  onImportSummary,
 }) {
   const isEmpty = flights.length === 0 && residence.length === 0;
   const isConnected = !!authUser;
@@ -32,6 +35,7 @@ export default function DashboardTab({
 
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
+      {!readOnly && <PaySummaryReminder months={pendingSummaryMonths} onImport={onImportSummary} />}
       {!readOnly && isEmpty && (
         <div className="card" style={{ marginBottom: 24, padding: 32, background: "linear-gradient(135deg, #1e3a5f 0%, #0f2340 100%)", border: "1px solid #2a4a6f" }}>
           <div style={{ fontSize: 28, fontWeight: 700, color: "#f1f5f9", marginBottom: 10, textAlign: "center" }}>Welcome to FlightSync Light</div>

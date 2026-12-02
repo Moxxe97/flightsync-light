@@ -97,6 +97,7 @@ export default function ReconciliationModal({
           distance: r.distance,
           canadianDistance: r.canadianDistance,
           notes: `Auto-added from the ${monthLabel(month)} summary — source: ${r.source}`,
+          blockSource: 'summary', // hours = the paid block from the summary
           _lastModified: timestamp,
           _deviceId: deviceId,
         };
