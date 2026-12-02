@@ -9,6 +9,8 @@
 // `changed` is the subset of rows that were added or updated — push only these
 // to the cloud, not the whole `flights` array, so an import never re-uploads an
 // untouched flight another device deleted (resurrecting it).
+import { rescaleTo } from './paid-block.js';
+
 const keyOf = (f) => `${f.date}-${f.flightNumber}`;
 
 // The stored flight an import will merge INTO (same date + flightNumber), or
@@ -36,7 +38,21 @@ export function mergeImportedFlights(existing, incoming, { timestamp, deviceId }
       added++;
     } else {
       // Keep the existing id; overlay the parsed fields + fresh sync metadata.
-      const merged = { ...flights[idx], ...entry, id: flights[idx].id };
+      const prev = flights[idx];
+      let overlay = entry;
+      // A paid block from the pay summary outranks an OFP's scheduled block: keep
+      // the paid hours, take the incoming row's Canadian share (owner's decision
+      // 2026-12-02), and remember the OFP's scheduled block.
+      if (prev.blockSource === 'summary' && entry.blockSource !== 'summary' && prev.totalTime > 0) {
+        overlay = {
+          ...entry,
+          totalTime: prev.totalTime,
+          canadianTime: rescaleTo(entry, prev.totalTime),
+          blockSource: 'summary',
+          scheduledBlock: entry.totalTime > 0 ? entry.totalTime : prev.scheduledBlock,
+        };
+      }
+      const merged = { ...prev, ...overlay, id: prev.id };
       flights[idx] = merged;
       changed.push(merged);
       updated++;

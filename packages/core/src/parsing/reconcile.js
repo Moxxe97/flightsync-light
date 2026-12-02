@@ -7,7 +7,7 @@ function normalize(fltNum) {
   return `${m[1]}${m[2].padStart(4, '0')}${m[3]}`;
 }
 
-function keyFor(flight) {
+export function keyFor(flight) {
   return `${flight.date}|${normalize(flight.flightNumber)}`;
 }
 

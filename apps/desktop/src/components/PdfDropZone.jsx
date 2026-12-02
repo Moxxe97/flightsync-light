@@ -3,7 +3,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument } from 'pdf-lib';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-import { processPdfFile, parseFlightSummary, SUMMARY_HEADER, reconcile } from '@flightsync/core/parsing';
+import { processPdfFile, parseFlightSummary, SUMMARY_HEADER, reconcile, paidBlockUpdates } from '@flightsync/core/parsing';
 import { saveOFP } from '@flightsync/core/idb';
 import { estimateRoute } from '@flightsync/core/geo';
 import ReconciliationModal from './ReconciliationModal';
@@ -128,7 +128,7 @@ async function sniffPdfKind(file) {
 }
 
 // ─── Main Component ───────────────────────────────────────────
-export default function PdfDropZone({ onImport, notify, storedFlights = [], archiveYears = [], deviceId = 'unknown' }) {
+export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlights = [], archiveYears = [], deviceId = 'unknown' }) {
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingFile, setProcessingFile] = useState('');
@@ -195,6 +195,14 @@ export default function PdfDropZone({ onImport, notify, storedFlights = [], arch
           // offers the whole month again (see flightsIncludingArchived).
           const current = flightsIncludingArchived(storedFlightsRef.current, archiveYearsRef.current);
           const { missing, matched } = reconcile(flownOnly, current);
+          // Owner's decision (2026-12-02): the summary's actual paid block is
+          // each matched flight's hours (live or archived); the OFP keeps the
+          // Canadian share.
+          const { updates, deltaHours } = paidBlockUpdates(flownOnly, current);
+          if (updates.length && onPaidBlocks) {
+            onPaidBlocks(updates);
+            notify(`Pay summary ${parsed.month || ''}: ${updates.length} flight(s) now use the paid block (${deltaHours > 0 ? '+' : ''}${deltaHours} h vs scheduled)`, 'success');
+          }
           const missingWithEstimates = missing.map(f => ({
             ...f,
             estimate: estimateRoute(f.departure, f.arrival, current),
@@ -261,7 +269,7 @@ export default function PdfDropZone({ onImport, notify, storedFlights = [], arch
     }
     setRawPreview(lastRaw);
     setFlights(extracted);
-  }, [notify]);
+  }, [notify, onPaidBlocks]);
 
   const pickPdfViaTauri = useCallback(async () => {
     try {

@@ -40,3 +40,18 @@ describe('DataTab read-only gating', () => {
     expect(flights).toEqual(original);
   });
 });
+
+// Owner's decision (2026-12-02): flights whose hours are the actual paid block
+// from the pay summary are marked; the others still show the scheduled block.
+describe('DataTab paid-block marker', () => {
+  it('marks flights whose hours come from the pay summary', () => {
+    const flights = [
+      { ...flight, id: 'paid', date: '2025-06-12', totalTime: 13.1, blockSource: 'summary', scheduledBlock: 13.3 },
+      { ...flight, id: 'sched', date: '2025-06-01' },
+    ];
+    render(<DataTab {...baseProps} flights={flights} />);
+    const marks = screen.getAllByTitle(/Paid block from the pay summary/);
+    expect(marks).toHaveLength(1);
+    expect(marks[0].title).toMatch(/scheduled 13\.3 h/);
+  });
+});

@@ -118,3 +118,25 @@ export async function restoreArchiveYears(archives, { ofpFlightIds = [], bpDates
   }
   return years;
 }
+
+// Replace archived flight rows by id — the pay summary's paid block for flights
+// the January auto-archive already filed away (owner's decision 2026-12-02).
+// Unlike saveYearToArchive (additive, existing entries win), matching rows are
+// overwritten; nothing is added or removed, so manifests stay valid.
+export async function updateArchivedFlights(rows) {
+  const byId = new Map((rows || []).map((r) => [r.id, r]));
+  if (!byId.size) return 0;
+  let updated = 0;
+  for (const rec of await getAllArchiveYears()) {
+    let touched = false;
+    const flights = (rec.flights || []).map((f) => {
+      const u = byId.get(f.id);
+      if (!u) return f;
+      touched = true;
+      updated++;
+      return u;
+    });
+    if (touched) await saveArchiveYear({ ...rec, flights });
+  }
+  return updated;
+}
