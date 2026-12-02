@@ -194,3 +194,26 @@ describe('importing a JSON backup file', () => {
     await waitFor(() => expect(saveArchiveYearMock).toHaveBeenCalledWith(expect.objectContaining({ year: LAST_YEAR })));
   });
 });
+
+// Review of 2026-11-26: the JSON/CSV merge keyed on the raw flight number, so a
+// stored "AC51" and an imported "AC0051" on the same day became two flights.
+describe('merging an import keeps one row per flight', () => {
+  it('treats AC51 and AC0051 on the same day as the same flight', async () => {
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([{ ...liveFlight, id: 'f-short', flightNumber: 'AC51' }]));
+    await renderApp();
+    const text = JSON.stringify({
+      version: '2.0.0', exportDate: `${YEAR}-11-20T00:00:00.000Z`, deviceId: 'DEV-MAC',
+      data: { flights: [{ ...liveFlight, id: 'f-long', flightNumber: 'AC0051' }], residence: [] },
+    });
+    const input = document.querySelector('input[type="file"]');
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File([text], 'backup.json', { type: 'application/json' })] } });
+    });
+    // FileReader → preview happens outside React's act(); give it a moment.
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Merge/ })); });
+    await flush();
+    const stored = JSON.parse(window.localStorage.getItem('ac-flights-data'));
+    expect(stored.map((f) => f.id)).toEqual(['f-short']);
+  });
+});

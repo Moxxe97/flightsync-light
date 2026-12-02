@@ -67,3 +67,22 @@ describe('exportICS', () => {
     expect(text).toContain('AC123'); // valid export still works
   });
 });
+
+// Review of 2026-11-26: a long flight ended before it started (the end kept the
+// start date: 08:00Z + 16.5 h = "00:30Z" the same day), and the "Canadian time"
+// percentage was the distance share — the tax basis is time (ARC rule).
+describe('ICS export times and Canadian share', () => {
+  const longFlight = { ...validFlight, id: 'f50', flightNumber: 'AC0050', departure: 'YUL', arrival: 'DEL',
+    date: '2026-03-11', totalTime: 16.5, canadianTime: 3.3, distance: 6088, canadianDistance: 900 };
+
+  it('ends a flight that crosses midnight UTC on the next day', async () => {
+    const text = await captureExportedICS([longFlight]).text();
+    expect(text).toContain('DTSTART:20260311T080000Z');
+    expect(text).toContain('DTEND:20260312T003000Z');
+  });
+
+  it('gives the Canadian share of the flight time', async () => {
+    const text = await captureExportedICS([longFlight]).text();
+    expect(text).toMatch(/Canadian time: 3\.3h \(20\.0% of the flight time\)/);
+  });
+});

@@ -10,8 +10,11 @@
 // to the cloud, not the whole `flights` array, so an import never re-uploads an
 // untouched flight another device deleted (resurrecting it).
 import { rescaleTo } from './paid-block.js';
+import { keyFor } from './reconcile.js';
 
-const keyOf = (f) => `${f.date}-${f.flightNumber}`;
+// Same key as the reconcile: date + normalized flight number, so "AC50" and
+// "AC0050" on the same day are one flight (review 2026-11-26 / Sept OFP-6).
+const keyOf = keyFor;
 
 // The stored flight an import will merge INTO (same date + flightNumber), or
 // undefined. Exported so the OFP drop zone can save the PDF bytes under the id

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, Fragment } from 'react';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument } from 'pdf-lib';
 
@@ -69,6 +69,25 @@ function ConfBadge({ score }) {
       {label} {score}%
     </span>
   );
+}
+
+// What the parser could not read (packages/core ofp.js `_review`). Date, route
+// and block are re-checked against the edited values, so a message goes away
+// once the pilot fixes it; an unread flight log stays as a warning. A flight
+// without a date can't be stored, so it blocks the import.
+const REVIEW_TEXT = {
+  'no-date': 'No date found — type it in (YYYY-MM-DD) to import this flight.',
+  'no-route': 'Route not found — type the departure and arrival.',
+  'no-block': 'No block time found — type the total hours.',
+  'no-flight-log': 'Flight log not readable — the Canadian time is a rough estimate (880 nm rule). Check it.',
+};
+function reviewIssues(f) {
+  const issues = [];
+  if (!toIsoDate(f.date || '')) issues.push('no-date');
+  if (!f.departure || !f.arrival) issues.push('no-route');
+  if (!(f.totalTime > 0)) issues.push('no-block');
+  if ((f._review || []).includes('no-flight-log')) issues.push('no-flight-log');
+  return issues;
 }
 
 // Editable cell for the review table
@@ -351,7 +370,8 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
         }
       }
     }
-    onImport(flights);
+    // Review markers stay in the review; they are not part of a stored flight.
+    onImport(flights.map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== '_review'))));
     setFlights(null);
     setTrimmedPdfs([]);
     setRawPreview('');
@@ -365,7 +385,9 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
     setShowRaw(false);
   };
 
-  // ─── Render ───────────────────────────────────────────────
+  // A flight without a real date can't be stored: hold the import until it's typed in.
+  const importBlocked = Array.isArray(flights) && flights.some((f) => !toIsoDate(f.date || ''));
+
   // ─── Render ───────────────────────────────────────────────
   return (
     <>
@@ -498,8 +520,10 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
                   <tbody>
                     {flights.map((f, idx) => {
                       const canPct = f.distance > 0 ? ((f.canadianDistance / f.distance) * 100).toFixed(0) : 0;
+                      const issues = reviewIssues(f);
                       return (
-                        <tr key={f.id} style={{ background: idx % 2 === 0 ? '#0f1525' : 'transparent' }}>
+                        <Fragment key={f.id}>
+                        <tr style={{ background: idx % 2 === 0 ? '#0f1525' : 'transparent' }}>
                           <td style={{ padding: '8px 10px' }}>
                             <EditCell value={f.date} onChange={v => updateFlight(idx, 'date', v)} mono width={90} placeholder="YYYY-MM-DD" />
                           </td>
@@ -529,6 +553,16 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
                             <ConfBadge score={f._confidence} />
                           </td>
                         </tr>
+                        {issues.length > 0 && (
+                          <tr>
+                            <td colSpan={7} style={{ padding: '0 10px 8px', fontSize: 11, lineHeight: 1.5 }}>
+                              {issues.map((code) => (
+                                <div key={code} style={{ color: code === 'no-date' ? '#ef4444' : '#f59e0b' }}>⚠ {REVIEW_TEXT[code]}</div>
+                              ))}
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -538,17 +572,21 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <button
                   onClick={confirmImport}
+                  disabled={importBlocked}
                   style={{
+                    opacity: importBlocked ? 0.45 : 1,
                     display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '10px 20px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                    padding: '10px 20px', borderRadius: 10, border: 'none', cursor: importBlocked ? 'not-allowed' : 'pointer',
                     background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
                     color: 'white', fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
                   }}
                 >
                   <IconCheck /> Import {flights.length} flight{flights.length > 1 ? 's' : ''}
                 </button>
-                <p style={{ fontSize: 11, color: '#475569' }}>
-                  Duplicates (same date + flight number) are skipped automatically.
+                <p style={{ fontSize: 11, color: importBlocked ? '#ef4444' : '#475569' }}>
+                  {importBlocked
+                    ? 'Add the missing date to import.'
+                    : 'Duplicates (same date + flight number) are skipped automatically.'}
                 </p>
               </div>
             </>
