@@ -38,7 +38,7 @@ function greatCircleIntermediate(lat1, lon1, lat2, lon2, f) {
 }
 
 // Fraction (0..1) of the great-circle route between two points that lies over
-// Canada, by walking in ~20 nm steps and testing midpoint membership. Sampling
+// Canada, by walking in ~5 nm steps and testing midpoint membership. Sampling
 // the whole arc — not just the endpoints — means a leg that enters AND exits
 // Canada (e.g. crosses the US then re-enters over the Maritimes), or one whose
 // endpoints are both Canadian but whose path bows into the US, is measured
@@ -48,7 +48,9 @@ export function greatCircleCanadianFraction(lat1, lon1, lat2, lon2) {
   // Defense-in-depth: never propagate a non-finite distance (e.g. from
   // malformed/NaN input coordinates) into the fraction calculation.
   if (!Number.isFinite(total) || total === 0) return 0;
-  const stepNm = 20;
+  // 5 nm (was 20): measured 2026-12-02 over 2 448 routes/rays, the worst
+  // per-path error drops from 39 nm (4.9 min) to 16.5 nm (2.1 min); mean ~0.
+  const stepNm = 5;
   const steps = Math.max(1, Math.ceil(total / stepNm));
   let inSteps = 0;
   for (let i = 0; i < steps; i++) {
