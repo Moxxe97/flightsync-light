@@ -267,23 +267,23 @@ export function parseOfp(text) {
   const waypoints = parseWaypointsFromOFP(text);
 
   let canadianDistance, canadianTime, calcMethod;
+  let trackDist = 0; // flown track (Σ flight-log legs); 0 when there is no flight log
   const bothCanadian = CANADIAN_IATA.has(dep) && CANADIAN_IATA.has(arr);
   if (waypoints.length >= 2) {
     // Waypoints are authoritative for any route direction (south/east/west/domestic).
     // The 880nm cap below is an eastbound-transatlantic approximation and is wrong
     // for southbound routes (e.g. YUL-PUJ ≈ 40nm over Canada, not 880nm).
+    // Share = Canadian part of the flown track ÷ the whole flown track, both
+    // from the flight log's leg distances (2026-12-02). Dividing by the shorter
+    // G/C header overstated it (20.05 % vs 19.21 % over 45 real flights).
     const rawCanDist = calcCanadianFromWaypoints(waypoints);
-    canadianDistance = gcDist > 0 ? Math.min(rawCanDist, gcDist) : rawCanDist;
-    if (gcDist > 0) {
-      canadianTime = parseFloat(Math.min(totalTime, totalTime * canadianDistance / gcDist).toFixed(2));
-    } else {
-      // No parseable G/C header — use the waypoint-summed distance as the denominator
-      // rather than attributing 100% of block time to Canada.
-      const wpTotal = waypoints.reduce((s, w) => s + w.dist, 0);
-      canadianTime = wpTotal > 0
-        ? parseFloat((totalTime * canadianDistance / wpTotal).toFixed(2))
-        : totalTime;
-    }
+    const wpTotal = waypoints.reduce((s, w) => s + w.dist, 0);
+    const denom = wpTotal > 0 ? wpTotal : gcDist;
+    canadianDistance = denom > 0 ? Math.min(rawCanDist, denom) : rawCanDist;
+    canadianTime = denom > 0
+      ? parseFloat(Math.min(totalTime, totalTime * canadianDistance / denom).toFixed(2))
+      : totalTime;
+    trackDist = wpTotal;
     calcMethod = `waypoints (${waypoints.length} fixes)`;
     if (waypoints.distCorrected > 0) {
       calcMethod += `, ${waypoints.distCorrected} dist-corrected`;
@@ -334,9 +334,11 @@ export function parseOfp(text) {
     arrival: arr || '',
     totalTime,
     canadianTime,
-    distance: gcDist,
+    // Stored distance = the flown track when the flight log was read, so every
+    // canadianDistance / distance ratio (displays, route estimates) is the share.
+    distance: trackDist || gcDist,
     canadianDistance,
-    notes: `PDF OFP — ${canadianDistance}/${gcDist || '?'} nm (${gcDist > 0 ? ((canadianDistance/gcDist)*100).toFixed(1) : '?'}% Canadian) [${calcMethod}]`,
+    notes: `PDF OFP — ${canadianDistance}/${trackDist || gcDist || '?'} nm (${(trackDist || gcDist) > 0 ? ((canadianDistance / (trackDist || gcDist)) * 100).toFixed(1) : '?'}% Canadian${trackDist ? `, track; G/C ${gcDist || '?'}` : ''}) [${calcMethod}]`,
     _confidence: confidence,
     _review: review,
   }));

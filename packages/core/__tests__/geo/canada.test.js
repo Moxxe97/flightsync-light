@@ -117,7 +117,13 @@ describe('isInCanada — southern Nova Scotia (coast + 12 nm)', () => {
       ['Moncton NB', 46.09, -64.77, true],
       ['Bangor ME (US)', 44.80, -68.81, false],
       ['Eastport ME (US)', 44.91, -66.99, false],
-      ['Calais ME (US)', 45.19, -67.28, false],
+      // Was Calais (45.19, -67.28), on the St. Croix riverbank. Since 2026-12-02
+      // the outline comes from Natural Earth 10m, whose border along that narrow
+      // river is only good to about a kilometre (it even puts St. Stephen NB in
+      // the US) — far below anything that moves flight time. Test a Maine town
+      // a few km inside the border instead.
+      ['Baileyville ME (US), across from New Brunswick', 45.11, -67.40, false],
+      ['Houlton ME (US), across from Woodstock NB', 46.126, -67.84, false],
       ['Gulf of Maine', 42.50, -66.50, false],
       ['Georges Bank', 41.70, -67.00, false],
       ['open Atlantic south of Halifax', 43.00, -62.00, false],
@@ -175,5 +181,51 @@ describe('isInCanada — BC / Pacific coast (coast + 12 nm)', () => {
     expect(isInCanada(49.28, -123.12)).toBe(true); // Vancouver
     expect(isInCanada(53.92, -122.75)).toBe(true); // Prince George
     expect(isInCanada(55.94, -129.99)).toBe(true); // Stewart BC
+  });
+});
+
+// Independent validation of 2026-12-02 (Natural Earth 10m + 12 nm territorial
+// sea, 12 airports, every bearing): the old hand-drawn outline ran to 84°N and
+// along straight lines past Detroit, so it counted open Arctic Ocean, the
+// Beaufort Sea and US land as Canada (polar routes +6–48 min). The outline is
+// now generated from that reference, keeping the internal waters the owner
+// chose to count (Gulf of St. Lawrence, Hudson Bay complex, Arctic archipelago).
+describe('isInCanada — accurate border (2026-12-02)', () => {
+  it.each([
+    ['Beaufort Sea, open ocean', 75, -135],
+    ['Arctic Ocean north of Ellesmere', 83.5, -100],
+    ['Baffin Bay', 73, -65],
+    ['Davis Strait', 66, -58],
+    ['Labrador Sea', 58, -58],
+    ['Detroit, Michigan', 42.33, -83.05],
+    ['Michigan Thumb (Bad Axe)', 43.8, -83.0],
+    ['Juneau, Alaska', 58.3, -134.42],
+    ['Saint-Pierre', 46.78, -56.18],
+    ['Gulf of Maine', 43.5, -68.5],
+    ['Seattle', 47.6, -122.33],
+  ])('%s is outside', (_n, lat, lon) => {
+    expect(isInCanada(lat, lon)).toBe(false);
+  });
+
+  it.each([
+    ['Hudson Bay centre', 60, -86],
+    ['James Bay', 53, -80.5],
+    ['Foxe Basin', 67, -79],
+    ['Hudson Strait', 62, -72],
+    ['Ungava Bay', 59.5, -67.5],
+    ['Gulf of St. Lawrence centre', 48.8, -62],
+    ['Cabot Strait', 47.3, -59.9],
+    ['Strait of Belle Isle', 51.5, -56.6],
+    ['Barrow Strait', 74.3, -95],
+    ['Lancaster Sound', 74.2, -84],
+    ['Amundsen Gulf', 70.5, -124],
+    ['Viscount Melville Sound', 74, -108],
+    ['Whitehorse', 60.72, -135.05],
+    ['Windsor, Ontario', 42.3, -83.02],
+    ['Thunder Bay', 48.38, -89.25],
+    ['Georgian Bay', 45.0, -80.8],
+    ['Alert, Nunavut', 82.5, -62.35],
+  ])('%s is inside', (_n, lat, lon) => {
+    expect(isInCanada(lat, lon)).toBe(true);
   });
 });
