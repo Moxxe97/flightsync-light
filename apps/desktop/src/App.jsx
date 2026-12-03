@@ -558,7 +558,7 @@ export default function FlightSyncSystem() {
     try {
       // Flight plans of archived flights too: restoreBlobs only restores an OFP
       // whose flight is in the list it is given.
-      const { ofps, boardingPasses, skipped } = await restoreBlobs([...nextFlights, ...archives.flatMap((a) => a.flights)]);
+      const { ofps, boardingPasses, skipped } = await restoreBlobs([...nextFlights, ...restoredFlights, ...archives.flatMap((a) => a.flights)]);
       const skippedNote = skipped ? ` · ${skipped} skipped (invalid format)` : '';
       if (ofps || boardingPasses || skipped) {
         // 'error' when everything that came off Drive was rejected by the M8

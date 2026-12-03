@@ -59,14 +59,14 @@ const backupTabProps = vi.hoisted(() => ({ current: null }));
 vi.mock('../components/tabs/BackupTab', () => ({
   default: (props) => { backupTabProps.current = props; return <div data-testid="tab-backup" />; },
 }));
-const driveBackupMocks = vi.hoisted(() => ({ backupText: '' }));
+const driveBackupMocks = vi.hoisted(() => ({ backupText: '', blobCalls: [] }));
 vi.mock('../utils/driveBackup', async () => {
   const actual = await vi.importActual('../utils/driveBackup');
   return {
     ...actual,
     listBackups: async () => [{ fileId: 'BK', deviceId: 'D', platform: 'desktop', flights: 1, days: 0, archivedFlights: 0, exportedAt: '2026-12-20T00:00:00.000Z', legacy: false }],
     downloadBackup: async () => driveBackupMocks.backupText,
-    restoreBlobs: async () => ({ ofps: 0, boardingPasses: 0, skipped: 0 }),
+    restoreBlobs: async (flights) => { driveBackupMocks.blobCalls.push(flights); return { ofps: 0, boardingPasses: 0, skipped: 0 }; },
   };
 });
 vi.mock('../components/tabs/ArchiveTab', () => ({ default: () => <div data-testid="tab-archive" /> }));
@@ -319,6 +319,17 @@ describe('restores never lose newer data', () => {
     const rows = liveFlights();
     expect(rows.find((f) => f.id === 'f26').totalTime).toBe(9.5);
     expect(rows.find((f) => f.id === 'f27')).toBeTruthy();
+  });
+
+  it('restore asks for the flight plans under the backup ids as well as the live ids', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([{ ...f26, id: 'live-id' }]));
+    await renderApp();
+    driveBackupMocks.blobCalls.length = 0;
+    await restoreDrive(snapshot([{ ...f26, id: 'backup-id' }], []));
+    const ids = driveBackupMocks.blobCalls[0].map((f) => f.id);
+    expect(ids).toContain('live-id');
+    expect(ids).toContain('backup-id');
   });
 
   it('JSON "replace" import keeps entries newer on this device', async () => {

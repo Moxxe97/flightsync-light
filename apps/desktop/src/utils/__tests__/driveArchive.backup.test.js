@@ -465,4 +465,68 @@ describe('merging with what is already on Drive / local', () => {
     expect(stored.flights[0].blockSource).toBe('summary');
     expect(stored.flights[0].totalTime).toBe(6.87);
   });
+
+  it('B backs up identical content after A: nothing is uploaded (hash converges)', async () => {
+    const { contentHash } = await import('../driveArchive');
+    // Device A: remote [X], local [Y]
+    const upsA = stubDrive({ ...mkRec('2026', [fX]), contentHash: contentHash(mkRec('2026', [fX])) });
+    let stored = mkRec('2026', [fY]);
+    idb.getArchiveYear.mockImplementation(async () => stored);
+    idb.saveArchiveYear.mockImplementation(async (r) => { stored = r; });
+    await backupYearToDrive(mkRec('2026', [fY]));
+    const upA = JSON.parse(await upsA.at(-1).text());
+    // Device B: holds the same two rows in the other order; Drive has A's upload.
+    const upsB = stubDrive(upA, { appHash: upA.contentHash });
+    stored = mkRec('2026', [fX]);
+    const out = await backupYearToDrive(mkRec('2026', [fX]));
+    expect(out.status).toBe('skipped');
+    expect(upsB).toEqual([]);
+  });
+
+  it('a failed year.json download throws and uploads nothing', async () => {
+    const uploads = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const dec = decodeURIComponent(url);
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?q=')) {
+        if (dec.includes("mimeType='application/vnd.google-apps.folder'")) return { ok: true, status: 200, json: async () => ({ files: [{ id: 'folder' }] }) };
+        return { ok: true, status: 200, json: async () => ({ files: [{ id: 'yj', appProperties: { contentHash: 'other' } }] }) };
+      }
+      if (url.endsWith('/yj?alt=media')) return { ok: false, status: 503 };
+      if (opts.method) uploads.push(url);
+      return { ok: true, status: 200, json: async () => ({}) };
+    }));
+    idb.saveArchiveYear.mockClear();
+    await expect(backupYearToDrive(mkRec('2026', [fY]))).rejects.toThrow(/download/i);
+    expect(uploads).toEqual([]);
+    expect(idb.saveArchiveYear).not.toHaveBeenCalled();
+  });
+
+  it('archive restore files a Drive flight plan under the merged row id (same flight, different ids)', async () => {
+    const { contentHash, downloadYear } = await import('../driveArchive');
+    const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 10]);
+    const local = { id: 'local-id', date: '2026-05-01', flightNumber: 'AC0870', totalTime: 6, _lastModified: '2027-03-05T00:00:00Z' };
+    const drive = { id: 'drive-id', date: '2026-05-01', flightNumber: 'AC0870', totalTime: 6, _lastModified: '2027-01-05T00:00:00Z' };
+    const remote = { ...mkRec('2026', [drive]), manifest: { ofpFlightIds: ['drive-id'], bpDates: [] } };
+    const body = { ...remote, contentHash: contentHash(remote) };
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const dec = decodeURIComponent(url);
+      if (dec.includes("'folder' in parents")) return { ok: true, json: async () => ({ files: [{ id: 'yj', name: 'year.json' }, { id: 'oj', name: 'ofp-drive-id.pdf' }] }) };
+      if (url.includes('/files/yj?alt=media')) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(body)).buffer };
+      if (url.includes('/files/oj?alt=media')) return { ok: true, arrayBuffer: async () => PDF.slice().buffer };
+      return { ok: true, json: async () => ({ files: [] }) };
+    }));
+    let stored = mkRec('2026', [local]);
+    idb.getArchiveYear.mockImplementation(async () => stored);
+    idb.saveArchiveYear.mockImplementation(async (r) => { stored = r; });
+    idb.saveOFP.mockClear();
+    idb.getAllOFPFlightIds.mockImplementation(async () => new Set());
+    await downloadYear({ year: '2026', folderId: 'folder' });
+    expect(idb.saveOFP).toHaveBeenCalledWith('local-id', expect.objectContaining({ fileName: 'ofp-local-id.pdf' }));
+    expect(stored.manifest.ofpFlightIds).toContain('local-id');
+    // an OFP the device already has stays
+    idb.saveOFP.mockClear();
+    idb.getAllOFPFlightIds.mockImplementation(async () => new Set(['local-id']));
+    await downloadYear({ year: '2026', folderId: 'folder' });
+    expect(idb.saveOFP).not.toHaveBeenCalled();
+  });
 });

@@ -3,7 +3,7 @@
 
 import { ensureAccessToken } from './cloudAuth';
 import { getOFPBytes, getBoardingPassesForDate, getArchiveYear, getAllOFPFlightIds, getAllBoardingPassInfo, saveOFP, saveBoardingPass } from '@flightsync/core/idb';
-import { mergeYearData, saveYearToArchive } from './archiveStore';
+import { mergeYearData, saveYearToArchive, flightRowKey } from './archiveStore';
 import { MAX_BACKUP_BYTES, isValidOfpBlob, isValidBoardingPassBlob, blobMime } from './driveBackup';
 import { isValidFlight, isValidResidenceDay } from './importValidation';
 
@@ -170,18 +170,17 @@ async function remoteYearHash(yearFolderId) {
 // upload never leaves a matching hash on stale content).
 // The year.json already on Drive, or null when it is missing, too large,
 // malformed or fails its hash check (unvalidated remote data is never merged).
+// A search or download failure THROWS: backing up local-only rows over a Drive
+// copy we could not read would destroy another device's newer data.
 async function fetchValidRemoteYear(yearFolderId) {
-  try {
-    const f = (await driveSearch(`name='year.json' and '${yearFolderId}' in parents and trashed=false`, 'files(id)'))[0];
-    if (!f) return null;
-    const bytes = await downloadFileBytes(f.id);
-    if (bytes.length > MAX_BACKUP_BYTES) return null;
-    const remote = JSON.parse(new TextDecoder().decode(bytes));
-    if (validateYearJson(remote) || contentHash(remote) !== remote.contentHash) return null;
-    return remote;
-  } catch {
-    return null;
-  }
+  const f = (await driveSearch(`name='year.json' and '${yearFolderId}' in parents and trashed=false`, 'files(id)'))[0];
+  if (!f) return null;
+  const bytes = await downloadFileBytes(f.id);
+  if (bytes.length > MAX_BACKUP_BYTES) return null;
+  let remote;
+  try { remote = JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
+  if (validateYearJson(remote) || contentHash(remote) !== remote.contentHash) return null;
+  return remote;
 }
 
 // Another device may have backed up the same year: merge its rows into the
@@ -291,12 +290,12 @@ export async function downloadYear({ year, folderId }) {
 
   // 1) the archive year record: merged into what is on this device, newest
   // edit wins (a restore never replaces a newer local correction).
-  await saveYearToArchive(record.year, {
-    flights,
-    residence,
-    ofpFlightIds: [...(manifest.ofpFlightIds || []), ...await getAllOFPFlightIds()],
-    bpDates: [...(manifest.bpDates || []), ...(await getAllBoardingPassInfo()).map((b) => b.date)],
-  });
+  const localOfpIds = await getAllOFPFlightIds();
+  const ofpFlightIds = [...(manifest.ofpFlightIds || []), ...localOfpIds];
+  const bpDates = [...(manifest.bpDates || []), ...(await getAllBoardingPassInfo()).map((b) => b.date)];
+  await saveYearToArchive(record.year, { flights, residence, ofpFlightIds, bpDates });
+  const mergedFlights = (await getArchiveYear(record.year))?.flights || flights;
+  const remappedOfpIds = [];
 
   // 2) OFPs (upsert by flightId)
   let ofps = 0;
@@ -307,8 +306,19 @@ export async function downloadYear({ year, folderId }) {
     const bytes = await downloadFileBytes(fid);
     if (!isValidOfpBlob(bytes)) { skipped++; continue; } // not a PDF, or too large
     const flight = flights.find((f) => f.id === flightId) || {};
-    await saveOFP(flightId, { date: flight.date, flightNumber: flight.flightNumber, fileName: ofpFileName(flightId), data: bytes, pageCount: null });
+    // The merged row keeps the local id: file the OFP under that id, unless
+    // the device already has an OFP for it (the local one stays).
+    const mergedRow = flight.id ? mergedFlights.find((m) => flightRowKey(m) === flightRowKey(flight)) : null;
+    const targetId = mergedRow?.id ?? flightId;
+    if (targetId !== flightId) {
+      if (localOfpIds.has(targetId)) continue;
+      remappedOfpIds.push(targetId);
+    }
+    await saveOFP(targetId, { date: flight.date, flightNumber: flight.flightNumber, fileName: ofpFileName(targetId), data: bytes, pageCount: null });
     ofps++;
+  }
+  if (remappedOfpIds.length) {
+    await saveYearToArchive(record.year, { flights: [], residence: [], ofpFlightIds: [...ofpFlightIds, ...remappedOfpIds], bpDates });
   }
 
   // 3) boarding passes (add unless an identical fileName already exists for the date)

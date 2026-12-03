@@ -111,7 +111,15 @@ export async function listArchiveYears() {
 // rebuild its manifest. ofpFlightIds/bpDates are app-wide id/date lists.
 export async function saveYearToArchive(year, { flights = [], residence = [], ofpFlightIds = [], bpDates = [] }) {
   const existing = await getArchiveYear(year);
-  const merged = mergeYearData(existing, { flights, residence });
+  const m = mergeYearData(existing, { flights, residence });
+  // Deterministic order, so two devices holding the same rows store (and
+  // upload) the same bytes and the Drive content hash converges.
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const s = (v) => String(v ?? '');
+  const merged = {
+    flights: [...m.flights].sort((a, b) => cmp(s(a.date), s(b.date)) || cmp(s(a.flightNumber), s(b.flightNumber)) || cmp(s(a.id), s(b.id))),
+    residence: [...m.residence].sort((a, b) => cmp(s(a.date), s(b.date))),
+  };
   const manifest = buildManifest({ year, flights: merged.flights, residence: merged.residence, ofpFlightIds, bpDates });
   await saveArchiveYear({ year, flights: merged.flights, residence: merged.residence, manifest, archivedAt: new Date().toISOString() });
 }
