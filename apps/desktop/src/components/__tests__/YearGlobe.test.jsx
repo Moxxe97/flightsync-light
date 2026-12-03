@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
-import YearGlobe from '../YearGlobe.jsx';
+import YearGlobe, { IntroBoundary } from '../YearGlobe.jsx';
 
 // The year globe intro: this year's flights draw in date order, then the
 // year's totals show and the app opens by itself 3 s later (or at once on
@@ -71,5 +71,17 @@ describe('YearGlobe', () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+});
+
+describe('IntroBoundary', () => {
+  it('opens the app instead of showing an error when the intro breaks', () => {
+    const onError = vi.fn();
+    const Broken = () => { throw new Error('bad flight data'); };
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { container } = render(<IntroBoundary onError={onError}><Broken /></IntroBoundary>);
+    quiet.mockRestore();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('');
   });
 });

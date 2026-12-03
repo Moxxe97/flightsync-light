@@ -2,7 +2,7 @@
 // globe draws this year's flights in date order — the part over Canada in
 // amber — then shows the year's totals and opens the app 3 s later. "Skip",
 // "Open FlightSync" and Escape open it at once; the globe can be dragged.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { geoOrthographic, geoPath, geoGraticule10, geoDistance } from 'd3-geo';
 import { feature } from 'topojson-client';
 import world from 'world-atlas/countries-110m.json';
@@ -22,6 +22,17 @@ const prefersReducedMotion = () => typeof window !== 'undefined' && !!window.mat
 // jsdom has no canvas: the intro still runs its timeline and text there.
 const canDraw = () => typeof navigator !== 'undefined' && !/jsdom/i.test(navigator.userAgent || '');
 const flightLabel = (fn) => (fn || '').replace(/^AC0*/, 'AC ');
+
+// Any render error in the intro opens the app instead of an error screen.
+export class IntroBoundary extends Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(err) {
+    console.warn('[year globe] intro skipped:', err);
+    this.props.onError?.();
+  }
+  render() { return this.state.failed ? null : this.props.children; }
+}
 
 export default function YearGlobe({ flights, today, tracks, onDone }) {
   const list = useMemo(() => yearFlights(flights, today), [flights, today]);
@@ -112,64 +123,70 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
     };
 
     const draw = () => {
-      const t = reduced ? end + 1000 : Date.now() - t0.current;
-      if (!dragging && !turned) rot[0] = 75 - 85 * ease(Math.min(1, t / end)) - (t > end ? (t - end) * 0.004 : 0);
-      else if (!dragging) rot[0] -= 0.06;
-      proj.rotate(rot);
-      const grow = reduced ? 1 : 1 - Math.pow(1 - Math.min(1, t / START), 3);
-      proj.scale(R * (0.86 + 0.14 * grow));
-      ctx.clearRect(0, 0, W, H);
-      ctx.globalAlpha = 0.35 + 0.65 * grow;
+      // A drawing error must never hold the app: stop the globe, keep the timeline.
+      try {
+        const t = reduced ? end + 1000 : Date.now() - t0.current;
+        if (!dragging && !turned) rot[0] = 75 - 85 * ease(Math.min(1, t / end)) - (t > end ? (t - end) * 0.004 : 0);
+        else if (!dragging) rot[0] -= 0.06;
+        proj.rotate(rot);
+        const grow = reduced ? 1 : 1 - Math.pow(1 - Math.min(1, t / START), 3);
+        proj.scale(R * (0.86 + 0.14 * grow));
+        ctx.clearRect(0, 0, W, H);
+        ctx.globalAlpha = 0.35 + 0.65 * grow;
 
-      const [cx, cy] = proj.translate(), r = proj.scale();
-      const sea = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
-      sea.addColorStop(0, '#16233f'); sea.addColorStop(1, '#0a1122');
-      ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = sea; ctx.fill();
-      ctx.beginPath(); path(GRATICULE); ctx.strokeStyle = 'rgba(138,151,179,0.10)'; ctx.lineWidth = 0.6; ctx.stroke();
-      ctx.beginPath(); path(LAND); ctx.fillStyle = '#1f2b47'; ctx.fill(); ctx.strokeStyle = 'rgba(138,151,179,0.35)'; ctx.lineWidth = 0.5; ctx.stroke();
-      if (CANADA) { ctx.beginPath(); path(CANADA); ctx.fillStyle = 'rgba(245,158,11,0.16)'; ctx.fill(); ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 0.8; ctx.stroke(); }
-      ctx.beginPath(); path({ type: 'Sphere' }); ctx.strokeStyle = 'rgba(124,196,245,0.25)'; ctx.lineWidth = 1; ctx.stroke();
+        const [cx, cy] = proj.translate(), r = proj.scale();
+        const sea = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+        sea.addColorStop(0, '#16233f'); sea.addColorStop(1, '#0a1122');
+        ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = sea; ctx.fill();
+        ctx.beginPath(); path(GRATICULE); ctx.strokeStyle = 'rgba(138,151,179,0.10)'; ctx.lineWidth = 0.6; ctx.stroke();
+        ctx.beginPath(); path(LAND); ctx.fillStyle = '#1f2b47'; ctx.fill(); ctx.strokeStyle = 'rgba(138,151,179,0.35)'; ctx.lineWidth = 0.5; ctx.stroke();
+        if (CANADA) { ctx.beginPath(); path(CANADA); ctx.fillStyle = 'rgba(245,158,11,0.16)'; ctx.fill(); ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 0.8; ctx.stroke(); }
+        ctx.beginPath(); path({ type: 'Sphere' }); ctx.strokeStyle = 'rgba(124,196,245,0.25)'; ctx.lineWidth = 1; ctx.stroke();
 
-      // Flights in date order; a route flown again glows brighter.
-      ctx.globalCompositeOperation = 'lighter';
-      const seen = new Set();
-      const centre = [-rot[0], -rot[1]];
-      list.forEach((f, i) => {
-        const local = t - (START + spacing * i);
-        if (local <= 0) return;
-        const pts = routes[f.route];
-        if (!pts || pts.length < 2) return;
-        const p = Math.min(1, local / DRAW);
-        const upTo = Math.max(2, Math.ceil(ease(p) * pts.length));
-        for (const run of runs(pts, upTo)) {
-          ctx.beginPath(); path({ type: 'LineString', coordinates: run.pts });
-          ctx.strokeStyle = run.c ? 'rgba(245,158,11,0.55)' : 'rgba(124,196,245,0.32)';
-          ctx.lineWidth = run.c ? 1.8 : 1.2; ctx.stroke();
-        }
-        if (p < 1) {
-          const head = pts[upTo - 1];
-          if (geoDistance([head[0], head[1]], centre) < Math.PI / 2) {
-            const [hx, hy] = proj([head[0], head[1]]);
-            ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fill();
+        // Flights in date order; a route flown again glows brighter.
+        ctx.globalCompositeOperation = 'lighter';
+        const seen = new Set();
+        const centre = [-rot[0], -rot[1]];
+        list.forEach((f, i) => {
+          const local = t - (START + spacing * i);
+          if (local <= 0) return;
+          const pts = routes[f.route];
+          if (!pts || pts.length < 2) return;
+          const p = Math.min(1, local / DRAW);
+          const upTo = Math.max(2, Math.ceil(ease(p) * pts.length));
+          for (const run of runs(pts, upTo)) {
+            ctx.beginPath(); path({ type: 'LineString', coordinates: run.pts });
+            ctx.strokeStyle = run.c ? 'rgba(245,158,11,0.55)' : 'rgba(124,196,245,0.32)';
+            ctx.lineWidth = run.c ? 1.8 : 1.2; ctx.stroke();
           }
-        }
-        seen.add(f.route.split('-')[0]); seen.add(f.route.split('-')[1]);
-      });
-      ctx.globalCompositeOperation = 'source-over';
+          if (p < 1) {
+            const head = pts[upTo - 1];
+            if (geoDistance([head[0], head[1]], centre) < Math.PI / 2) {
+              const [hx, hy] = proj([head[0], head[1]]);
+              ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fill();
+            }
+          }
+          seen.add(f.route.split('-')[0]); seen.add(f.route.split('-')[1]);
+        });
+        ctx.globalCompositeOperation = 'source-over';
 
-      // Airports once reached, with their code on the visible side.
-      ctx.font = "500 10px 'DM Mono', ui-monospace, monospace";
-      for (const code of seen) {
-        const f = list.find((x) => x.dep === code || x.arr === code);
-        const pts = f && routes[f.route];
-        if (!pts) continue;
-        const ll = f.dep === code ? [pts[0][0], pts[0][1]] : [pts[pts.length - 1][0], pts[pts.length - 1][1]];
-        if (geoDistance(ll, centre) > Math.PI / 2 - 0.05) continue;
-        const [x, y] = proj(ll);
-        ctx.beginPath(); ctx.arc(x, y, code === 'YUL' ? 3.4 : 2.2, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill();
-        ctx.fillStyle = MUTED; ctx.fillText(code, x + 5, y - 5);
+        // Airports once reached, with their code on the visible side.
+        ctx.font = "500 10px 'DM Mono', ui-monospace, monospace";
+        for (const code of seen) {
+          const f = list.find((x) => x.dep === code || x.arr === code);
+          const pts = f && routes[f.route];
+          if (!pts) continue;
+          const ll = f.dep === code ? [pts[0][0], pts[0][1]] : [pts[pts.length - 1][0], pts[pts.length - 1][1]];
+          if (geoDistance(ll, centre) > Math.PI / 2 - 0.05) continue;
+          const [x, y] = proj(ll);
+          ctx.beginPath(); ctx.arc(x, y, code === 'YUL' ? 3.4 : 2.2, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill();
+          ctx.fillStyle = MUTED; ctx.fillText(code, x + 5, y - 5);
+        }
+        ctx.globalAlpha = 1;
+      } catch (err) {
+        console.warn('[year globe] drawing stopped:', err);
+        return;
       }
-      ctx.globalAlpha = 1;
       frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);

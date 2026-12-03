@@ -14,7 +14,7 @@ import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, ad
 import { firstOpenYear, isClosedYear } from './utils/yearWindow';
 import { yearFlights, readTracks, saveTrack, trackFromText, introEnabled, setIntroEnabled } from './utils/yearGlobe';
 import { toIata } from '@flightsync/core/data';
-import YearGlobe from './components/YearGlobe';
+import YearGlobe, { IntroBoundary } from './components/YearGlobe';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
@@ -1430,7 +1430,9 @@ export default function FlightSyncSystem() {
       ...(isFullscreen || isMobilePlatformDevice ? { position: "fixed", inset: 0, zIndex: 99999, overflowY: "auto", width: "100vw", height: "100vh" } : {}),
     }}>
       {intro?.status === 'show' && (
-        <YearGlobe flights={flights} today={intro.today} tracks={intro.tracks} onDone={() => setIntro((prev) => ({ ...prev, status: 'done' }))} />
+        <IntroBoundary onError={() => setIntro((prev) => ({ ...prev, status: 'done' }))}>
+          <YearGlobe flights={flights} today={intro.today} tracks={intro.tracks} onDone={() => setIntro((prev) => ({ ...prev, status: 'done' }))} />
+        </IntroBoundary>
       )}
       {/* ─── NOTIFICATION TOAST ───────────────────────── */}
       {notification && (
