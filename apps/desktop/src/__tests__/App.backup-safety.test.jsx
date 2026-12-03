@@ -190,7 +190,7 @@ describe('importing a JSON backup file', () => {
     });
     expect(await screen.findByText(/1 archived year/)).toBeTruthy();
     expect(screen.getByText(/AC0051/)).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByText('Replace all')); });
+    await act(async () => { fireEvent.click(screen.getByText('Restore (keep newer)')); });
     await waitFor(() => expect(saveArchiveYearMock).toHaveBeenCalledWith(expect.objectContaining({ year: LAST_YEAR })));
   });
 });

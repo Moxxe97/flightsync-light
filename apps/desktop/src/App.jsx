@@ -1422,15 +1422,15 @@ export default function FlightSyncSystem() {
                 <button className="btn btn-primary" onClick={() => executeImport("merge")}>
                   <Icons.Merge /> Merge
                 </button>
-                <button className="btn btn-danger" onClick={() => executeImport("replace")}>
-                  Replace all
+                <button className="btn btn-secondary" onClick={() => executeImport("replace")}>
+                  Restore (keep newer)
                 </button>
                 <button className="btn btn-secondary" onClick={() => setImportPreview(null)}>
                   Cancel
                 </button>
               </div>
               <p style={{ fontSize: 11, color: "#475569", marginTop: 12 }}>
-                Merge = adds new flights without touching existing ones. Replace = restores the file's flights and days, but entries newer on this device are kept. Archived years are always added, never replaced.
+                Merge = adds new flights without touching existing ones. Restore = restores the file's flights and days, but entries newer on this device are kept. Archived years are always added, never replaced.
               </p>
             </div>
           </div>

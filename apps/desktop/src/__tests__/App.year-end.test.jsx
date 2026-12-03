@@ -312,7 +312,7 @@ describe('hand-entered flights with no id and no flight number', () => {
     vi.setSystemTime(new Date(2027, 0, 5, 12));
     window.localStorage.setItem('ac-flights-data', JSON.stringify([mine]));
     await renderApp();
-    await importJson([theirs], /Replace all|Restore \(keep newer\)/);
+    await importJson([theirs], 'Restore (keep newer)');
     expect(liveTimes()).toEqual([1, 2]);
   });
 });
@@ -379,7 +379,11 @@ describe('restores never lose newer data', () => {
     });
     await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
     expect(screen.getByText(/newer on this device are kept/i)).toBeTruthy();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Replace all/ })); });
+    // It no longer replaces anything: named for what it does, not styled as destructive.
+    expect(screen.queryByRole('button', { name: /Replace all/ })).toBeNull();
+    const restore = await screen.findByRole('button', { name: 'Restore (keep newer)' });
+    expect(restore.className).not.toMatch(/danger/);
+    await act(async () => { fireEvent.click(restore); });
     await flush();
     expect(liveFlights().map((f) => f.id).sort()).toEqual(['f26', 'f27']);
     expect(liveFlights().find((f) => f.id === 'f26').totalTime).toBe(9);
