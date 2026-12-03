@@ -622,12 +622,14 @@ export default function FlightSyncSystem() {
     }
     // The empty-state guard lives in runDriveBackup (single source of truth) —
     // it notifies "No data to back up" and bails before any Drive PATCH.
-    const timestamp = now();
+    // A missing _lastModified stays missing: stamping an untouched legacy row
+    // with "now" would make it outrank a real correction from another device
+    // at the next restore (newest edit wins).
     const flightPayload = JSON.stringify(
-      flights.map((f) => ({ ...f, _lastModified: f._lastModified || timestamp, _deviceId: f._deviceId || deviceId }))
+      flights.map((f) => ({ ...f, _deviceId: f._deviceId || deviceId }))
     );
     const residencePayload = JSON.stringify(
-      residence.map((r) => ({ ...r, _lastModified: r._lastModified || timestamp, _deviceId: r._deviceId || deviceId }))
+      residence.map((r) => ({ ...r, _deviceId: r._deviceId || deviceId }))
     );
     await storage.set(STORAGE_KEYS.FLIGHTS, flightPayload);
     await storage.set(STORAGE_KEYS.RESIDENCE, residencePayload);
