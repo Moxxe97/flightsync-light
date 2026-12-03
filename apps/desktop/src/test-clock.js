@@ -1,3 +1,4 @@
+/* global process */
 // Test-only clock shim. With TEST_NOW=<ISO instant, local time> set, "now"
 // starts at that instant and keeps advancing. No-op when TEST_NOW is unset.
 const target = process.env.TEST_NOW;
