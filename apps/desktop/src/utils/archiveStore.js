@@ -94,7 +94,7 @@ export function mergeYearData(existing, incoming) {
 // ─── idb-backed ops ──────────────────────────────────────────
 
 // All archived years as [{year, flights, residence, manifest}], newest first.
-// Shape stays compatible with Phase 1's selectDisplayData/archiveYearList.
+// Shape stays compatible with Phase 1's selectDisplayData/yearList.
 export async function listArchiveYears() {
   const recs = await getAllArchiveYears();
   return recs

@@ -35,7 +35,15 @@ vi.mock('@flightsync/core/idb', () => ({
   getOFP: async () => null,
 }));
 vi.mock('../utils/icsExport', () => ({ exportICS: vi.fn() }));
-vi.mock('../components/tabs/DashboardTab', () => ({ default: () => <div data-testid="tab-dashboard" /> }));
+vi.mock('../components/tabs/DashboardTab', () => ({
+  default: ({ flights, residence, hasAnyData }) => (
+    <div data-testid="tab-dashboard">
+      <span data-testid="dash-flights">{flights.map((f) => f.date).join(',')}</span>
+      <span data-testid="dash-residence">{residence.map((r) => r.date).join(',')}</span>
+      <span data-testid="dash-has-any">{String(hasAnyData)}</span>
+    </div>
+  ),
+}));
 vi.mock('../components/tabs/DataTab', () => ({ default: () => <div data-testid="tab-data" /> }));
 vi.mock('../components/tabs/CalendarTab', () => ({ default: () => <div data-testid="tab-calendar" /> }));
 vi.mock('../components/tabs/BackupTab', () => ({ default: () => <div data-testid="tab-backup" /> }));
@@ -93,5 +101,63 @@ describe('year-end archive window', () => {
     await renderApp();
     await waitFor(() => expect(saveArchiveYearMock).toHaveBeenCalled());
     expect(saveArchiveYearMock.mock.calls[0][0].year).toBe('2026');
+  });
+});
+
+describe('one year per view', () => {
+  const days = [
+    ...['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'].map((date) => ({ date, location: 'international' })),
+    ...['2027-01-02', '2027-01-03'].map((date) => ({ date, location: 'international' })),
+  ];
+  const f26 = { id: 'f26', date: '2026-12-28', flightNumber: 'AC0870', totalTime: 9, canadianTime: 3 };
+
+  it('2027 totals leave out 2026 in January', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify(days));
+    await renderApp();
+    expect(screen.getByTestId('dash-residence').textContent).toBe('2027-01-02,2027-01-03');
+    expect(screen.getByTestId('dash-flights').textContent).toBe('');
+  });
+
+  it('no Welcome card when only last year has data', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    await renderApp();
+    expect(screen.getByTestId('dash-has-any').textContent).toBe('true');
+    expect(screen.getByTestId('dash-flights').textContent).toBe('');
+  });
+
+  it('opening 2026 in January is editable and keeps the view', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    await renderApp();
+    const select = screen.getByTitle('View an archived year');
+    expect(screen.getByText('2026 (open until Feb 28)')).toBeTruthy();
+    fireEvent.change(select, { target: { value: '2026' } });
+    await flush();
+    expect(screen.getByTestId('dash-flights').textContent).toBe('2026-12-28');
+    expect(screen.getByText(/Viewing 2026 — open until the end of February, then archived/)).toBeTruthy();
+  });
+
+  it('the app left open over midnight keeps one year per view', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    archiveRecords = [{ year: '2025', flights: [], residence: [] }];
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify(days));
+    await renderApp();
+    expect(screen.getByTestId('dash-residence').textContent).toBe('2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-05');
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+    const select = screen.getByTitle('View an archived year');
+    fireEvent.change(select, { target: { value: '2025' } });
+    await flush();
+    fireEvent.change(select, { target: { value: '' } });
+    await flush();
+    expect(screen.getByTestId('dash-residence').textContent).toBe('2027-01-02,2027-01-03');
+    fireEvent.change(select, { target: { value: '2026' } });
+    await flush();
+    const rows = screen.getByTestId('dash-residence').textContent.split(',').filter(Boolean);
+    expect(rows).toHaveLength(5);
+    expect(new Set(rows.map((d) => d.slice(0, 4))).size).toBe(1);
   });
 });

@@ -1,27 +1,38 @@
-// Pure helpers for the read-only "view a past year" mode.
-//   viewYear === null    → live current year (editable)
-//   viewYear === "2025"  → frozen archived year (read-only)
-// `archiveYears` is App's loaded archive list: [{ year, flights, residence }].
+// Pure helpers for the one-year-per-view display.
+//   viewYear === null   → the current calendar year
+//   viewYear === "2026" → that year; editable while it is still open (until
+//                         March 1 of the next year), read-only once closed.
+// Live storage can hold last year's rows until March 1, so every view picks
+// the rows of exactly one year. `archiveYears` is App's loaded archive list:
+// [{ year, flights, residence }].
+import { isClosedYear } from './yearWindow';
+import { mergeRows, flightRowKey } from './archiveStore';
 
-export function selectDisplayData({ viewYear, flights, residence, archiveYears }) {
-  if (!viewYear) {
-    return { flights, residence, readOnly: false, year: null };
-  }
-  const found = (archiveYears || []).find((a) => a.year === viewYear);
+const inYear = (row, year) => typeof row?.date === 'string' && row.date.startsWith(year + '-');
+
+export function selectDisplayData({ viewYear, flights, residence, archiveYears, today }) {
+  const year = viewYear ?? String(today.getFullYear());
+  const isCurrent = year === String(today.getFullYear());
+  const found = (archiveYears || []).find((a) => a.year === year);
+  const liveFlights = (flights || []).filter((f) => inYear(f, year) || (isCurrent && !f.date));
+  const liveResidence = (residence || []).filter((r) => inYear(r, year));
   return {
-    flights: found?.flights ?? [],
-    residence: found?.residence ?? [],
-    readOnly: true,
-    year: viewYear,
+    flights: mergeRows(found?.flights ?? [], liveFlights, flightRowKey),
+    residence: mergeRows(found?.residence ?? [], liveResidence, (r) => r.date),
+    readOnly: isClosedYear(year, today),
+    year,
   };
 }
 
-// Years available in the switcher, newest first, as strings.
-export function archiveYearList(archiveYears) {
-  return (archiveYears || [])
-    .map((a) => a.year)
-    .filter(Boolean)
-    .sort((a, b) => b.localeCompare(a));
+// Years for the switcher, newest first: every year in the archive or in the
+// live rows except the current one.
+export function yearList({ archiveYears, flights, residence, today }) {
+  const years = new Set((archiveYears || []).map((a) => a.year).filter(Boolean));
+  for (const row of [...(flights || []), ...(residence || [])]) {
+    if (typeof row?.date === 'string' && /^\d{4}-/.test(row.date)) years.add(row.date.slice(0, 4));
+  }
+  years.delete(String(today.getFullYear()));
+  return [...years].sort((a, b) => b.localeCompare(a));
 }
 
 // Adjacent year for the prev/next banner controls.

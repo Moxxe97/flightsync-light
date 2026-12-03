@@ -10,8 +10,8 @@ import {
 import { isMobilePlatform, getPlatform } from './utils/platform';
 import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
-import { selectDisplayData, archiveYearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
-import { firstOpenYear } from './utils/yearWindow';
+import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
+import { firstOpenYear, isClosedYear } from './utils/yearWindow';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
@@ -1161,13 +1161,17 @@ export default function FlightSyncSystem() {
   }, [flights, ofpFlightIds, deviceId, notify]);
 
   // ─── COMPUTED VALUES ─────────────────────────────────
-  const currentYear = new Date().getFullYear();
-  // Read-only "view a past year": swap the dataset fed to the data tabs.
-  const { flights: displayFlights, residence: displayResidence, readOnly: isArchiveView } = useMemo(
-    () => selectDisplayData({ viewYear, flights, residence, archiveYears }),
-    [viewYear, flights, residence, archiveYears],
+  // Every view shows exactly one year. Live storage holds last year's rows
+  // until March 1, so rows are picked by date; a closed year is read-only.
+  const today = new Date();
+  const currentYear = today.getFullYear();
+  const { flights: displayFlights, residence: displayResidence, readOnly: isArchiveView, year: displayYear } = useMemo(
+    () => selectDisplayData({ viewYear, flights, residence, archiveYears, today: new Date() }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- currentYear re-runs it when the clock crosses New Year
+    [viewYear, flights, residence, archiveYears, currentYear],
   );
-  const viewedYear = viewYear ? Number(viewYear) : currentYear;
+  const hasAnyData = flights.length > 0 || residence.length > 0 || archiveYears.length > 0;
+  const viewedYear = Number(displayYear);
   const { totalHours, canadianHours, canadianTimePct } = useMemo(
     () => computeAllTimeSummary(displayFlights), [displayFlights]);
   const fiscalYear = useMemo(
@@ -1180,8 +1184,8 @@ export default function FlightSyncSystem() {
 
   // ─── TABS / SECTIONS (single source of truth in ./navigation/sections) ───
   const tabs = SECTIONS;
-  const yearOptions = archiveYearList(archiveYears);
-  const visibleTabs = viewYear ? tabs.filter((t) => !['sync', 'backup'].includes(t.id)) : tabs;
+  const yearOptions = yearList({ archiveYears, flights, residence, today });
+  const visibleTabs = isArchiveView ? tabs.filter((t) => !['sync', 'backup'].includes(t.id)) : tabs;
   const enterYear = (y) => {
     setViewYear(y);
     if (y && (activeSection === 'sync' || activeSection === 'backup')) {
@@ -1190,12 +1194,13 @@ export default function FlightSyncSystem() {
     }
   };
 
-  // If the viewed archived year is no longer available, drop back to live.
+  // If the viewed year is no longer on offer (archive or live rows), drop back to live.
+  const yearOptionsKey = yearOptions.join(',');
   useEffect(() => {
-    if (viewYear && archiveYears.length > 0 && !archiveYears.some((a) => a.year === viewYear)) {
+    if (viewYear && archiveYears.length > 0 && !yearOptionsKey.split(',').includes(viewYear)) {
       setViewYear(null);
     }
-  }, [viewYear, archiveYears]);
+  }, [viewYear, archiveYears, yearOptionsKey]);
 
   // ─── SECTION CONTENT (shared between desktop tabs and mobile shell) ───
   const sectionContent = (
@@ -1221,6 +1226,7 @@ export default function FlightSyncSystem() {
           exportToCSV={exportToCSV}
           handleImportClick={handleImportClick}
           readOnly={isArchiveView}
+          hasAnyData={hasAnyData}
           pendingSummaryMonths={isArchiveView ? [] : pendingSummaryMonths}
           onImportSummary={openPaySummaryImport}
         />
@@ -1455,7 +1461,7 @@ export default function FlightSyncSystem() {
             >
               <option value="">Current year ({currentYear})</option>
               {yearOptions.map((y) => (
-                <option key={y} value={y}>{y} (archive)</option>
+                <option key={y} value={y}>{isClosedYear(y, today) ? `${y} (archive)` : `${y} (open until Feb 28)`}</option>
               ))}
             </select>
           )}
@@ -1505,7 +1511,11 @@ export default function FlightSyncSystem() {
             disabled={!adjacentYear(yearOptions, viewYear, -1)}
             title="Older year"
           >‹</button>
-          <span style={{ fontWeight: 600 }}>📅 Viewing {viewYear} — read-only</span>
+          <span style={{ fontWeight: 600 }}>
+            {isArchiveView
+              ? `📅 Viewing ${viewYear} — read-only`
+              : `📅 Viewing ${viewYear} — open until the end of February, then archived`}
+          </span>
           <button
             className="btn btn-secondary"
             style={{ padding: "4px 10px", fontSize: 12 }}
