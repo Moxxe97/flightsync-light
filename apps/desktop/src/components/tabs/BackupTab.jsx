@@ -6,6 +6,7 @@ import { listArchiveYears } from '../../utils/archiveStore';
 
 export default function BackupTab({
   flights,
+  exportFlightCount = flights.length,
   authUser,
   backupState,
   lastBackup,
@@ -301,8 +302,8 @@ export default function BackupTab({
               Generates an .ics file you can import into any calendar (iCloud, Google, Outlook).
               Each flight becomes an event with duration, route and Canadian data.
             </p>
-            <button className="btn btn-success" onClick={handleExportICS} disabled={flights.length === 0}>
-              <Icons.Download /> Download .ics ({flights.length} flight{flights.length !== 1 ? 's' : ''})
+            <button className="btn btn-success" onClick={handleExportICS} disabled={exportFlightCount === 0}>
+              <Icons.Download /> Download .ics ({exportFlightCount} flight{exportFlightCount !== 1 ? 's' : ''})
             </button>
           </div>
 

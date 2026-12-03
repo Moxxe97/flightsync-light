@@ -37,7 +37,9 @@ vi.mock('@flightsync/core/idb', () => ({
   saveBoardingPass: async () => {},
   deleteBoardingPass: async () => {},
 }));
-vi.mock('../utils/icsExport', () => ({ exportICS: vi.fn() }));
+const exportMocks = vi.hoisted(() => ({ save: null, ics: null }));
+vi.mock('../utils/icsExport', () => { exportMocks.ics = vi.fn(async () => ({ location: 'browser' })); return { exportICS: exportMocks.ics }; });
+vi.mock('../utils/saveExportFile', () => { exportMocks.save = vi.fn(async () => ({ location: 'browser' })); return { saveExportFile: exportMocks.save }; });
 vi.mock('../components/tabs/DashboardTab', () => ({
   default: ({ flights, residence, hasAnyData, readOnly }) => (
     <div data-testid="tab-dashboard">
@@ -349,5 +351,57 @@ describe('restores never lose newer data', () => {
     expect(liveFlights().map((f) => f.id).sort()).toEqual(['f26', 'f27']);
     expect(liveFlights().find((f) => f.id === 'f26').totalTime).toBe(9);
     expect(liveDays().map((r) => r.date)).toEqual(['2027-01-02']);
+  });
+});
+
+describe('export the viewed year', () => {
+  const f26 = { id: 'f26', date: '2026-12-28', flightNumber: 'AC0870', totalTime: 9, canadianTime: 3 };
+  const f27 = { id: 'f27', date: '2027-01-03', flightNumber: 'AC0871', totalTime: 5, canadianTime: 1 };
+  const stamp = '2027-01-05';
+
+  beforeEach(() => {
+    exportMocks.save.mockClear();
+    exportMocks.ics.mockClear();
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26, f27]));
+  });
+
+  it('CSV export of the viewed year', async () => {
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: /backup/i }));
+    await flush();
+    await act(async () => { await backupTabProps.current.exportToCSV(); });
+    const [name, body] = exportMocks.save.mock.calls[0];
+    expect(name).toBe(`FlightSync-Light-2026-${stamp}.csv`);
+    expect(body).toContain('2026-12-28');
+    expect(body).not.toContain('2027-01-03');
+  });
+
+  it('.ics export of the viewed year', async () => {
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: /backup/i }));
+    await flush();
+    await act(async () => { await backupTabProps.current.handleExportICS(); });
+    const [flights, name] = exportMocks.ics.mock.calls[0];
+    expect(flights.map((f) => f.id)).toEqual(['f26']);
+    expect(name).toBe(`FlightSync-Light-2026-${stamp}.ics`);
+  });
+
+  it('an archived year hands DataTab both exports', async () => {
+    window.localStorage.clear();
+    vi.setSystemTime(new Date(2027, 2, 2, 12));
+    archiveRecords = [{ year: '2026', flights: [f26], residence: [] }];
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: /^data/i }));
+    await flush();
+    expect(dataTabProps.current.readOnly).toBe(true);
+    await act(async () => { await dataTabProps.current.handleExportICS(); });
+    expect(exportMocks.ics.mock.calls[0][1]).toBe('FlightSync-Light-2026-2027-03-02.ics');
   });
 });

@@ -34,3 +34,17 @@ describe('ArchiveTab day counts', () => {
     expect(canada && Number(canada[1])).toBe(1);
   });
 });
+
+describe('ArchiveTab Canada %', () => {
+  it('archive card shows the time-based Canada %', () => {
+    const flights = [
+      { id: 'a', date: '2025-06-01', totalTime: 10, canadianTime: 1.69, distance: 1000, canadianDistance: 150 },
+      { id: 'b', date: '2025-06-02', totalTime: 0, canadianTime: 0, distance: 0 },
+    ];
+    const { container } = render(
+      <ArchiveTab archiveYears={[{ year: '2025', flights, residence: [] }]} expandedArchiveYear="2025" setExpandedArchiveYear={() => {}} />,
+    );
+    expect(container.textContent).toContain('16.9%CA TIME %');
+    expect(container.textContent).not.toMatch(/\b15%CA TIME/);
+  });
+});

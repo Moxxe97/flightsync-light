@@ -15,6 +15,8 @@ export default function DataTab({
   readOnly = false,
   onRescoreOfps,
   rescoreBusy = null,
+  exportToCSV,
+  handleExportICS,
 }) {
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
@@ -26,6 +28,20 @@ export default function DataTab({
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "#94a3b8", letterSpacing: "0.04em" }}>
             FLIGHTS LOGGED ({flights.length})
           </h3>
+          {readOnly && (exportToCSV || handleExportICS) && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {exportToCSV && (
+                <button className="btn btn-secondary" style={{ fontSize: 12, padding: "6px 12px" }} onClick={exportToCSV} disabled={flights.length === 0}>
+                  <Icons.Download /> Export CSV
+                </button>
+              )}
+              {handleExportICS && (
+                <button className="btn btn-secondary" style={{ fontSize: 12, padding: "6px 12px" }} onClick={handleExportICS} disabled={flights.length === 0}>
+                  <Icons.Download /> Export .ics
+                </button>
+              )}
+            </div>
+          )}
           {!readOnly && onRescoreOfps && ofpFlightIds.size > 0 && (
             <button
               onClick={onRescoreOfps}

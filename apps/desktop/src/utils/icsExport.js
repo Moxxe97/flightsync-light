@@ -54,7 +54,7 @@ function flightToICSEvent(flight) {
   ].join('\r\n');
 }
 
-export function exportICS(flights) {
+export function exportICS(flights, fileName) {
   const events = flights.map(flightToICSEvent).filter(Boolean).join('\r\n');
   const ics = [
     'BEGIN:VCALENDAR',
@@ -67,7 +67,7 @@ export function exportICS(flights) {
   ].join('\r\n');
 
   return saveExportFile(
-    `AC-Flights-${new Date().toISOString().split('T')[0]}.ics`,
+    fileName || `FlightSync-Light-${new Date().toISOString().split('T')[0]}.ics`,
     ics,
     'text/calendar;charset=utf-8',
   );

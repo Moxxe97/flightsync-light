@@ -28,6 +28,7 @@ import { decodeIpcText } from './utils/decodeIpcText';
 import { importKind } from './utils/importKind';
 import { buildFlightsCsv, looksLikeFlightRow } from './utils/exportCsv';
 import { saveExportFile } from './utils/saveExportFile';
+import { exportFileName } from './utils/exportFileName';
 import Icons from './components/Icons';
 import { SECTIONS } from './navigation/sections';
 import { useIsMobile } from './utils/useIsMobile';
@@ -811,26 +812,6 @@ export default function FlightSyncSystem() {
     }
   }, [authUser, runDriveBackup, notify]);
 
-  const exportToCSV = async () => {
-    if (flights.length === 0) {
-      notify("No flights to export", "error");
-      return;
-    }
-    const csv = buildFlightsCsv(flights, ["Date", "Flight", "Departure", "Arrival", "Canada Time (h)", "Total Time (h)", "% Canada"]);
-    try {
-      const { location } = await saveExportFile(
-        `AC-Flights-${new Date().toISOString().split("T")[0]}.csv`,
-        "\ufeff" + csv,
-        "text/csv;charset=utf-8",
-      );
-      notify(location === "downloads" ? "CSV saved to Downloads"
-        : location === "documents" ? "CSV saved — see the Files app"
-        : "CSV export complete", "success");
-    } catch (err) {
-      notify("CSV export failed: " + (err?.message || err), "error");
-    }
-  };
-
   // Tauri WKWebView doesn't reliably open native file pickers from <input type="file">,
   // so in Tauri we open the file via the Tauri dialog + fs plugins and feed the text
   // into the same processImportText pipeline.
@@ -1036,19 +1017,6 @@ export default function FlightSyncSystem() {
     }
   };
 
-  // ─── CALENDAR SYNC ───────────────────────────────────
-  const handleExportICS = async () => {
-    if (flights.length === 0) { notify("No flights to export", "info"); return; }
-    try {
-      const { location } = await exportICS(flights);
-      notify(location === "downloads" ? `.ics saved to Downloads (${flights.length} flights)`
-        : location === "documents" ? `.ics saved — see the Files app (${flights.length} flights)`
-        : `${flights.length} flight(s) exported to .ics`, "success");
-    } catch (err) {
-      notify(".ics export failed: " + (err?.message || err), "error");
-    }
-  };
-
   // ─── DAY PANEL SAVE ─────────────────────────────────
   // Single writer for a day's manual state. location: 'canada'|'mexico'|
   // 'international'|'transit'|null. A null location with a non-empty note is a
@@ -1230,6 +1198,39 @@ export default function FlightSyncSystem() {
     }
   }, [viewYear, archiveYears, yearOptionsKey]);
 
+  const exportToCSV = async () => {
+    if (displayFlights.length === 0) {
+      notify("No flights to export", "error");
+      return;
+    }
+    const csv = buildFlightsCsv(displayFlights, ["Date", "Flight", "Departure", "Arrival", "Canada Time (h)", "Total Time (h)", "% Canada"]);
+    try {
+      const { location } = await saveExportFile(
+        exportFileName(displayYear, "csv"),
+        "\ufeff" + csv,
+        "text/csv;charset=utf-8",
+      );
+      notify(location === "downloads" ? "CSV saved to Downloads"
+        : location === "documents" ? "CSV saved — see the Files app"
+        : "CSV export complete", "success");
+    } catch (err) {
+      notify("CSV export failed: " + (err?.message || err), "error");
+    }
+  };
+
+  // ─── CALENDAR SYNC ───────────────────────────────────
+  const handleExportICS = async () => {
+    if (displayFlights.length === 0) { notify("No flights to export", "info"); return; }
+    try {
+      const { location } = await exportICS(displayFlights, exportFileName(displayYear, 'ics'));
+      notify(location === "downloads" ? `.ics saved to Downloads (${displayFlights.length} flights)`
+        : location === "documents" ? `.ics saved — see the Files app (${displayFlights.length} flights)`
+        : `${displayFlights.length} flight(s) exported to .ics`, "success");
+    } catch (err) {
+      notify(".ics export failed: " + (err?.message || err), "error");
+    }
+  };
+
   // ─── SECTION CONTENT (shared between desktop tabs and mobile shell) ───
   const sectionContent = (
     <>
@@ -1275,6 +1276,7 @@ export default function FlightSyncSystem() {
       {activeSection === "backup" && !isArchiveView && (
         <BackupTab
           flights={flights}
+          exportFlightCount={displayFlights.length}
           authUser={authUser}
           backupState={backupState}
           lastBackup={backupState.lastBackup}
@@ -1321,6 +1323,8 @@ export default function FlightSyncSystem() {
           readOnly={isArchiveView}
           onRescoreOfps={() => setRescoreConfirm(true)}
           rescoreBusy={rescoreBusy}
+          exportToCSV={exportToCSV}
+          handleExportICS={handleExportICS}
         />
       )}
 
