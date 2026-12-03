@@ -1078,17 +1078,26 @@ export default function FlightSyncSystem() {
     // mergeImportedFlights preserves each matched flight's existing id so a
     // re-import overwrites the row in place instead of orphaning it
     // (which would resurrect a duplicate and double-count CRA hours).
-    const { flights: allFlights, added, updated } =
+    const { flights: allFlights, added, updated, changed } =
       mergeImportedFlights(flights, adoptArchivedIds(pdfFlights, flights, archiveYears), { timestamp, deviceId });
     // Save flights directly — avoid stale closure bug in syncToCloud
     storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(allFlights));
     setFlights(allFlights);
+    // A flight that lands outside the viewed year has no visible row here:
+    // name its year(s) in the notice. Added rows are appended after the old list.
+    const viewed = viewYear ?? String(new Date().getFullYear());
+    const addedRows = allFlights.slice(flights.length);
+    const updatedRows = changed.filter((f) => !addedRows.includes(f));
+    const yearsNote = (rows) => {
+      const years = [...new Set(rows.map((f) => String(f.date || '').slice(0, 4)).filter(Boolean))].sort();
+      return years.some((y) => y !== viewed) ? ` (${years.join(', ')})` : '';
+    };
     const parts = [];
-    if (added) parts.push(`${added} flight(s) imported`);
-    if (updated) parts.push(`${updated} flight(s) updated`);
+    if (added) parts.push(`${added} flight(s) imported${yearsNote(addedRows)}`);
+    if (updated) parts.push(`${updated} flight(s) updated${yearsNote(updatedRows)}`);
     notify(parts.join(', '), 'success');
     refreshOFPIds();
-  }, [flights, archiveYears, deviceId, notify, refreshOFPIds]);
+  }, [flights, archiveYears, deviceId, notify, refreshOFPIds, viewYear]);
 
   // ─── PAID BLOCK FROM A PAY SUMMARY ───────────────────
   // Owner's decision (2026-12-02): the summary's actual paid block replaces the

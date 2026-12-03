@@ -284,6 +284,50 @@ describe('late imports join the archived flight', () => {
   });
 });
 
+describe('the import notice names a year other than the one in view', () => {
+  const dec = { id: 'pdf-AC0870-2026-12-28-0', date: '2026-12-28', flightNumber: 'AC0870', departure: 'YUL', arrival: 'LHR', totalTime: 7, canadianTime: 2 };
+  const jan = { id: 'pdf-AC0100-2027-01-03-0', date: '2027-01-03', flightNumber: 'AC0100', departure: 'YUL', arrival: 'YYZ', totalTime: 1.5, canadianTime: 1.5 };
+  const toast = () => document.querySelector('.notification-toast')?.textContent;
+  async function importInDataTab(rows) {
+    fireEvent.click(screen.getByRole('button', { name: /^data/i }));
+    await flush();
+    await act(async () => { dataTabProps.current.handlePdfImport(rows); });
+    await flush();
+  }
+
+  it('a late December flight plan imported in the 2027 view says 2026', async () => {
+    vi.setSystemTime(new Date(2027, 0, 15, 12));
+    await renderApp();
+    await importInDataTab([dec]);
+    expect(toast()).toBe('1 flight(s) imported (2026)');
+  });
+
+  it('an update to a 2026 flight from the 2027 view says 2026', async () => {
+    vi.setSystemTime(new Date(2027, 0, 15, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([{ ...dec, id: 'f-dec' }]));
+    await renderApp();
+    await importInDataTab([dec]);
+    expect(toast()).toBe('1 flight(s) updated (2026)');
+  });
+
+  it('names every year when the rows span the viewed one and another', async () => {
+    vi.setSystemTime(new Date(2027, 0, 15, 12));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify([{ date: '2026-12-30', location: 'canada' }]));
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    await importInDataTab([dec, jan]);
+    expect(toast()).toBe('2 flight(s) imported (2026, 2027)');
+  });
+
+  it('no year when every row is in the viewed year', async () => {
+    vi.setSystemTime(new Date(2027, 0, 15, 12));
+    await renderApp();
+    await importInDataTab([jan]);
+    expect(toast()).toBe('1 flight(s) imported');
+  });
+});
+
 describe('hand-entered flights with no id and no flight number', () => {
   // isValidFlight accepts flightNumber '' and no id, so a JSON import can bring
   // such rows in. With no usable key they must never be collapsed together.
