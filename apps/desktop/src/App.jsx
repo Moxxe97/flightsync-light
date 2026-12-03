@@ -11,6 +11,7 @@ import { isMobilePlatform, getPlatform } from './utils/platform';
 import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
 import { selectDisplayData, archiveYearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
+import { firstOpenYear } from './utils/yearWindow';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
@@ -211,14 +212,16 @@ export default function FlightSyncSystem() {
   // ─── AUTO-ARCHIVE PREVIOUS-YEAR FLIGHTS ────────────────
   const archiveFiredRef = useRef(false);
   useEffect(() => {
-    if (!migrationDone) return;
-    if (flights.length === 0) return;          // not loaded yet
+    if (isLoading || !migrationDone) return;   // data not loaded yet
     if (archiveFiredRef.current) return;       // already ran this session
     archiveFiredRef.current = true;            // set immediately to prevent re-runs
 
-    const currentYear = String(new Date().getFullYear());
-    const toArchive = flights.filter(f => f.date && !f.date.startsWith(currentYear));
-    if (toArchive.length === 0) return;        // nothing to archive
+    // Last year stays live (editable) until March 1, local time. Rows with no
+    // date stay live.
+    const openFrom = firstOpenYear(new Date());
+    const isPast = (r) => r.date && Number(r.date.slice(0, 4)) < openFrom;
+    const toArchive = flights.filter(isPast);
+    const toArchiveRes = residence.filter(isPast);
 
     // Group flights by year
     const byYear = {};
@@ -227,16 +230,16 @@ export default function FlightSyncSystem() {
       if (!byYear[yr]) byYear[yr] = [];
       byYear[yr].push(f);
     }
+    // Build the year set from BOTH flights and residence so a past year that
+    // has residence days but no flights is still archived.
+    const pastYears = new Set([...Object.keys(byYear), ...toArchiveRes.map((r) => r.date.slice(0, 4))]);
+    if (pastYears.size === 0) return;          // nothing to archive
 
     (async () => {
       const ofpFlightIds = [...await getAllOFPFlightIds()];
       const bpDates = (await getAllBoardingPassInfo()).map((b) => b.date);
 
       // Archive flights + residence per past year into the IndexedDB store.
-      // Build the year set from BOTH flights and residence so a past year that
-      // has residence days but no flights is still archived.
-      const toArchiveRes = residence.filter((r) => r.date && !r.date.startsWith(currentYear));
-      const pastYears = new Set([...Object.keys(byYear), ...toArchiveRes.map((r) => r.date.slice(0, 4))]);
       for (const yr of pastYears) {
         const yrFlights = byYear[yr] || [];
         const yrResidence = residence.filter((r) => r.date && r.date.slice(0, 4) === yr);
@@ -244,8 +247,8 @@ export default function FlightSyncSystem() {
       }
 
       // Remove archived entries from the active store (unchanged behaviour).
-      const toKeep = flights.filter((f) => !f.date || f.date.startsWith(currentYear));
-      const toKeepRes = residence.filter((r) => !r.date || r.date.startsWith(currentYear));
+      const toKeep = flights.filter((f) => !isPast(f));
+      const toKeepRes = residence.filter((r) => !isPast(r));
       await storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(toKeep));
       await storage.set(STORAGE_KEYS.RESIDENCE, JSON.stringify(toKeepRes));
       setFlights(toKeep);
@@ -267,7 +270,7 @@ export default function FlightSyncSystem() {
         }
       }
     })();
-  }, [flights, residence, loadArchives, migrationDone]);
+  }, [flights, residence, loadArchives, migrationDone, isLoading]);
 
   // ─── FULLSCREEN ───────────────────────────────────────
   const toggleFullscreen = useCallback(() => {
