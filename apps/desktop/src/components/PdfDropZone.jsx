@@ -246,6 +246,7 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
     const extracted = [];
     const trimmed = [];
     let lastRaw = '';
+    let rowSeq = 0;
     for (const file of ofpFiles) {
       setProcessingFile(file.name);
       try {
@@ -254,12 +255,15 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
         if (result.error) {
           setLastError(result.error);
         } else {
-          extracted.push(...result.flights);
+          // _rowKey ties a review row to its trimmed PDF even when its id changes
+          // (a typed date rebuilds a dateless id) or two rows share one.
+          const rows = result.flights.map(f => ({ ...f, _rowKey: `row-${rowSeq++}` }));
+          extracted.push(...rows);
           try {
             const cutIdx = result.cutPageIndex ?? 0;
             const bytes = await trimPdf(file, cutIdx);
             trimmed.push({
-              flightMeta: result.flights.map(f => ({ id: f.id, date: f.date, flightNumber: f.flightNumber })),
+              flightMeta: rows.map(f => ({ id: f.id, rowKey: f._rowKey, date: f.date, flightNumber: f.flightNumber })),
               bytes,
               fileName: file.name,
               pageCount: cutIdx + 1,
@@ -349,6 +353,13 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
       if ((field === 'totalTime' || field === 'distance' || field === 'canadianDistance') && updated.distance > 0) {
         updated.canadianTime = parseFloat((updated.totalTime * updated.canadianDistance / updated.distance).toFixed(2));
       }
+      // A row parsed without a date has the id pdf-ACnnnn--i. Once a date is
+      // typed, give it the date-based id so two such rows never share one id
+      // (one stored PDF would overwrite the other).
+      if (field === 'date') {
+        const m = /^pdf-.+--(\d+)$/.exec(f.id || '');
+        if (m) updated.id = `pdf-${updated.flightNumber}-${raw}-${m[1]}`;
+      }
       return updated;
     }));
   };
@@ -360,8 +371,8 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
         // with the same date + number is already stored (pay summary, CSV…),
         // handlePdfImport keeps THAT id, so the parsed pdf-… id would orphan the
         // PDF. Resolve from the (possibly edited) preview row, same key as the merge.
-        const row = flights.find(f => f.id === meta.id) ?? meta;
-        const id = findExistingFlight(flightsIncludingArchived(storedFlightsRef.current, archiveYearsRef.current), row)?.id ?? meta.id;
+        const row = flights.find(f => f._rowKey === meta.rowKey) ?? meta;
+        const id = findExistingFlight(flightsIncludingArchived(storedFlightsRef.current, archiveYearsRef.current), row)?.id ?? row.id;
         const { date, flightNumber } = row;
         try {
           await saveOFP(id, { date, flightNumber, fileName, data: bytes, pageCount });
@@ -370,8 +381,8 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
         }
       }
     }
-    // Review markers stay in the review; they are not part of a stored flight.
-    onImport(flights.map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== '_review'))));
+    // Review markers and row keys stay in the review; they are not part of a stored flight.
+    onImport(flights.map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== '_review' && k !== '_rowKey'))));
     setFlights(null);
     setTrimmedPdfs([]);
     setRawPreview('');
@@ -522,7 +533,7 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
                       const canPct = f.distance > 0 ? ((f.canadianDistance / f.distance) * 100).toFixed(0) : 0;
                       const issues = reviewIssues(f);
                       return (
-                        <Fragment key={f.id}>
+                        <Fragment key={f._rowKey ?? f.id}>
                         <tr style={{ background: idx % 2 === 0 ? '#0f1525' : 'transparent' }}>
                           <td style={{ padding: '8px 10px' }}>
                             <EditCell value={f.date} onChange={v => updateFlight(idx, 'date', v)} mono width={90} placeholder="YYYY-MM-DD" />
