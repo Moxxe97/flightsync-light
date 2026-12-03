@@ -10,7 +10,7 @@ import {
 import { isMobilePlatform, getPlatform } from './utils/platform';
 import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
-import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
+import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, adoptArchivedIds } from './utils/archiveView';
 import { firstOpenYear, isClosedYear } from './utils/yearWindow';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
@@ -20,7 +20,7 @@ import BoardingPassModal from './components/BoardingPassModal';
 const OFPModal = lazy(() => import('./components/OFPModal'));
 import DayPanel from './components/DayPanel';
 import { getAllOFPFlightIds, getAllBoardingPassInfo, getArchiveYear, getOFP } from '@flightsync/core/idb';
-import { listArchiveYears, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
+import { listArchiveYears, flightRowKey, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
 import { backupYearToDrive, backupAllYears, restoreAllFromDrive } from './utils/driveArchive';
 import { parseBackupJson, sanitizeStoredRows, isValidFlight } from './utils/importValidation';
 import { wipeLocalData } from './utils/wipeDevice';
@@ -36,7 +36,7 @@ import MobileHomeMenu from './components/MobileHomeMenu';
 import MobileSectionHeader from './components/MobileSectionHeader';
 import { now, formatDate, timeSince } from '@flightsync/core/util';
 import { mergeImportedFlights } from '@flightsync/core/parsing/merge-flights';
-import { processPdfFile, normalizeFlightAirports, flightKey } from '@flightsync/core/parsing';
+import { processPdfFile, normalizeFlightAirports } from '@flightsync/core/parsing';
 import { rescoreAllFromOfps } from './utils/rescoreOfps';
 import HistoryTab from './components/tabs/HistoryTab';
 import ArchiveTab from './components/tabs/ArchiveTab';
@@ -962,13 +962,16 @@ export default function FlightSyncSystem() {
       finalResidence = incoming.residence || [];
     } else {
       // Same flight key as the reconcile and the OFP merge: "AC50" = "AC0050".
-      const existingKeys = new Set(flights.map(flightKey));
+      // Archived rows count too: a closed year can't be edited, so a second
+      // copy of one of its flights would double-count and could not be deleted.
+      const archivedFlights = flightsIncludingArchived([], archiveYears);
+      const existingKeys = new Set([...flights, ...archivedFlights].map(flightRowKey));
       const newFlights = incomingFlights
-        .filter((f) => !existingKeys.has(flightKey(f)))
+        .filter((f) => !existingKeys.has(flightRowKey(f)))
         .map((f) => ({ ...f, _lastModified: timestamp, _deviceId: deviceId }));
       finalFlights = [...flights, ...newFlights];
 
-      const existingDays = new Set(residence.map((r) => r.date));
+      const existingDays = new Set([...residence, ...archiveYears.flatMap((a) => a?.residence || [])].map((r) => r.date));
       const newDays = (incoming.residence || [])
         .filter((r) => !existingDays.has(r.date))
         .map((r) => ({ ...r, _lastModified: timestamp, _deviceId: deviceId }));
@@ -1084,7 +1087,7 @@ export default function FlightSyncSystem() {
     // re-import overwrites the row in place instead of orphaning it
     // (which would resurrect a duplicate and double-count CRA hours).
     const { flights: allFlights, added, updated } =
-      mergeImportedFlights(flights, pdfFlights, { timestamp, deviceId });
+      mergeImportedFlights(flights, adoptArchivedIds(pdfFlights, flights, archiveYears), { timestamp, deviceId });
     // Save flights directly — avoid stale closure bug in syncToCloud
     storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(allFlights));
     setFlights(allFlights);
@@ -1093,7 +1096,7 @@ export default function FlightSyncSystem() {
     if (updated) parts.push(`${updated} flight(s) updated`);
     notify(parts.join(', '), 'success');
     refreshOFPIds();
-  }, [flights, deviceId, notify, refreshOFPIds]);
+  }, [flights, archiveYears, deviceId, notify, refreshOFPIds]);
 
   // ─── PAID BLOCK FROM A PAY SUMMARY ───────────────────
   // Owner's decision (2026-12-02): the summary's actual paid block replaces the

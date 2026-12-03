@@ -56,3 +56,20 @@ export function flightsIncludingArchived(liveFlights, archiveYears) {
   const archived = (archiveYears || []).flatMap((a) => a?.flights || []);
   return [...(liveFlights || []), ...archived];
 }
+
+// A flight plan (or other import) for a flight the auto-archive has already
+// moved out of the live list would be stored as a second live copy, then merged
+// into the archive as a duplicate row. Give such a row the archived id so it
+// replaces that flight instead. Rows with a live match are left to the merge.
+export function adoptArchivedIds(incoming, liveFlights, archiveYears) {
+  const liveKeys = new Set((liveFlights || []).map(flightRowKey));
+  const archivedById = new Map();
+  for (const f of flightsIncludingArchived([], archiveYears)) {
+    const k = flightRowKey(f);
+    if (!archivedById.has(k)) archivedById.set(k, f.id);
+  }
+  return (incoming || []).map((f) => {
+    const k = flightRowKey(f);
+    return !liveKeys.has(k) && archivedById.has(k) ? { ...f, id: archivedById.get(k) } : f;
+  });
+}

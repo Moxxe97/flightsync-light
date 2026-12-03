@@ -48,7 +48,10 @@ vi.mock('../components/tabs/DashboardTab', () => ({
     </div>
   ),
 }));
-vi.mock('../components/tabs/DataTab', () => ({ default: ({ readOnly }) => <div data-testid="tab-data">{String(readOnly)}</div> }));
+const dataTabProps = vi.hoisted(() => ({ current: null }));
+vi.mock('../components/tabs/DataTab', () => ({
+  default: (props) => { dataTabProps.current = props; return <div data-testid="tab-data">{String(props.readOnly)}</div>; },
+}));
 vi.mock('../components/tabs/CalendarTab', () => ({
   default: ({ setDayPanelDate }) => <button data-testid="tab-calendar" onClick={() => setDayPanelDate('2026-12-15')}>pick day</button>,
 }));
@@ -219,5 +222,49 @@ describe('one year per view', () => {
     expect(saved.find((r) => r.date === '2026-12-15')).toBeTruthy();
     expect(saved.filter((r) => r.date.startsWith('2027-')).length).toBe(2);
     expect(saved).toHaveLength(8);
+  });
+});
+
+describe('late imports join the archived flight', () => {
+  const archived = { id: 'f-2026-12-28-ac0870', date: '2026-12-28', flightNumber: 'AC0870', blockSource: 'summary', totalTime: 6.87, canadianTime: 2 };
+  const lateOfp = { id: 'pdf-AC870-2026-12-28-0', date: '2026-12-28', flightNumber: 'AC870', totalTime: 7.1, canadianTime: 2.0 };
+
+  it('a flight plan imported after March joins the archived flight', async () => {
+    vi.setSystemTime(new Date(2027, 2, 10, 12));
+    archiveRecords = [{ year: '2026', flights: [archived], residence: [] }];
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: /^data/i }));
+    await flush();
+    await act(async () => { dataTabProps.current.handlePdfImport([lateOfp]); });
+    await flush();
+    const live = JSON.parse(window.localStorage.getItem('ac-flights-data'));
+    expect(live.map((f) => f.id)).toEqual(['f-2026-12-28-ac0870']);
+
+    cleanup();
+    await renderApp();
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('ac-flights-data'))).toEqual([]));
+    const rec = archiveRecords.find((r) => r.year === '2026');
+    const rows = rec.flights.filter((f) => /AC0*870/.test(f.flightNumber));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].totalTime).toBe(6.87);
+  });
+
+  it('a merge import skips flights and days already archived', async () => {
+    vi.setSystemTime(new Date(2027, 2, 10, 12));
+    archiveRecords = [{ year: '2026', flights: [archived], residence: [{ date: '2026-12-30', country: 'CA' }] }];
+    await renderApp();
+    const text = JSON.stringify({
+      version: '2.0.0', exportDate: '2027-03-01T00:00:00.000Z', deviceId: 'DEV-MAC',
+      data: { flights: [{ ...lateOfp, id: 'other-id', flightNumber: 'AC0870' }], residence: [{ date: '2026-12-30', country: 'CA' }] },
+    });
+    const input = document.querySelector('input[type="file"]');
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File([text], 'backup.json', { type: 'application/json' })] } });
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Merge/ })); });
+    await flush();
+    expect(JSON.parse(window.localStorage.getItem('ac-flights-data'))).toEqual([]);
+    expect(JSON.parse(window.localStorage.getItem('ac-residence-data'))).toEqual([]);
   });
 });

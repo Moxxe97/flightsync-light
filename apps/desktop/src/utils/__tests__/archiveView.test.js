@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived } from '../archiveView';
+import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, adoptArchivedIds } from '../archiveView';
 
 const archiveYears = [
   { year: '2025', flights: [{ id: 'a' }], residence: [{ date: '2025-01-01', location: 'canada' }] },
@@ -120,5 +120,27 @@ describe('flightsIncludingArchived', () => {
   it('tolerates a missing archive list and years without flights', () => {
     expect(flightsIncludingArchived([{ id: 'live' }], undefined)).toEqual([{ id: 'live' }]);
     expect(flightsIncludingArchived([], [{ year: '2024' }])).toEqual([]);
+  });
+});
+
+describe('adoptArchivedIds', () => {
+  const archived = [{ year: '2026', flights: [{ id: 'f-2026-12-28-ac0870', date: '2026-12-28', flightNumber: 'AC0870' }], residence: [] }];
+  const parsed = { id: 'pdf-AC870-2026-12-28-0', date: '2026-12-28', flightNumber: 'AC870', totalTime: 7.1 };
+
+  it("a late flight plan takes the archived flight's id", () => {
+    const out = adoptArchivedIds([parsed], [], archived);
+    expect(out[0]).toEqual({ ...parsed, id: 'f-2026-12-28-ac0870' });
+  });
+
+  it('leaves the row untouched when a live match exists', () => {
+    const live = [{ id: 'live-1', date: '2026-12-28', flightNumber: 'AC0870' }];
+    expect(adoptArchivedIds([parsed], live, archived)).toEqual([parsed]);
+  });
+
+  it('leaves rows without an archived match, a date or a flight number alone', () => {
+    const noNumber = { id: 'x1', date: '2026-12-28', flightNumber: '' };
+    const other = { id: 'x2', date: '2026-12-29', flightNumber: 'AC0870' };
+    const arch = [{ year: '2026', flights: [{ id: 'a1', date: '2026-12-28', flightNumber: '' }], residence: [] }];
+    expect(adoptArchivedIds([noNumber, other], [], arch)).toEqual([noNumber, other]);
   });
 });

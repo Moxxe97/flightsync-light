@@ -361,7 +361,7 @@ export default function PdfDropZone({ onImport, onPaidBlocks, notify, storedFlig
         // handlePdfImport keeps THAT id, so the parsed pdf-… id would orphan the
         // PDF. Resolve from the (possibly edited) preview row, same key as the merge.
         const row = flights.find(f => f.id === meta.id) ?? meta;
-        const id = findExistingFlight(storedFlightsRef.current, row)?.id ?? meta.id;
+        const id = findExistingFlight(flightsIncludingArchived(storedFlightsRef.current, archiveYearsRef.current), row)?.id ?? meta.id;
         const { date, flightNumber } = row;
         try {
           await saveOFP(id, { date, flightNumber, fileName, data: bytes, pageCount });
