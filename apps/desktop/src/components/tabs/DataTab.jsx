@@ -18,6 +18,8 @@ export default function DataTab({
   archiveYears = [],
   readOnly = false,
   onRescoreOfps,
+  introOn = true,
+  onToggleIntro,
   rescoreBusy = null,
   exportToCSV,
   handleExportICS,
@@ -63,6 +65,20 @@ export default function DataTab({
               {rescoreBusy
                 ? `Recomputing ${rescoreBusy.done}/${rescoreBusy.total}…`
                 : "↻ Recompute (OFP)"}
+            </button>
+          )}
+          {onToggleIntro && (
+            <button
+              onClick={onToggleIntro}
+              aria-pressed={introOn}
+              title="Show this year's flights on a globe when the app opens (this device only)"
+              style={{
+                background: "none", border: "1px solid #1e3a5f", borderRadius: 6,
+                color: introOn ? "#f59e0b" : "#64748b", cursor: "pointer",
+                padding: "5px 10px", fontSize: 11, opacity: 0.8,
+              }}
+            >
+              {introOn ? "Year globe at startup: on" : "Year globe at startup: off"}
             </button>
           )}
         </div>

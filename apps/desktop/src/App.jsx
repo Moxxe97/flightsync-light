@@ -12,6 +12,9 @@ import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
 import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, adoptArchivedIds } from './utils/archiveView';
 import { firstOpenYear, isClosedYear } from './utils/yearWindow';
+import { yearFlights, readTracks, saveTrack, trackFromText, introEnabled, setIntroEnabled } from './utils/yearGlobe';
+import { toIata } from '@flightsync/core/data';
+import YearGlobe from './components/YearGlobe';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
@@ -146,6 +149,10 @@ export default function FlightSyncSystem() {
   const [ofpFlightIds, setOfpFlightIds] = useState(new Set());
   const [rescoreConfirm, setRescoreConfirm] = useState(false);
   const [rescoreBusy, setRescoreBusy] = useState(null); // null | { done, total }
+  // Year globe intro: decided once, when the stored flights load (loadAllData).
+  // null until then, else { status: 'show' | 'off' | 'done', today, tracks }.
+  const [intro, setIntro] = useState(null);
+  const [introOn, setIntroOn] = useState(introEnabled);
   const [ofpModalFlightId, setOfpModalFlightId] = useState(null);
   const [archiveYears, setArchiveYears] = useState([]); // [{ year, flights, residence }] newest first
   const [migrationDone, setMigrationDone] = useState(false); // gate auto-archive until the ls→idb migration completes
@@ -409,6 +416,12 @@ export default function FlightSyncSystem() {
       }
 
       setFlights(flightsData);
+      // Year globe intro: shown once per launch when this year has flights and
+      // this device has not turned it off (Data tab).
+      const introToday = new Date();
+      setIntro((prev) => prev ?? (introEnabled() && yearFlights(flightsData, introToday).length > 0
+        ? { status: 'show', today: introToday, tracks: readTracks() }
+        : { status: 'off' }));
       // Fiscal-calendar residency comes from the day panel, not local flights.
       setResidence(residenceData);
       setSettings((prev) => ({ ...prev, ...settingsData }));
@@ -1166,6 +1179,43 @@ export default function FlightSyncSystem() {
     }
   }, [flights, ofpFlightIds, deviceId, notify]);
 
+  // ─── YEAR GLOBE INTRO ────────────────────────────────
+  // After the intro, keep one planned track per route on this device, read
+  // from a stored OFP, so the next intro draws real routes instead of direct
+  // lines. One OFP per missing route, one at a time.
+  useEffect(() => {
+    const withOfp = new Set(ofpFlightIds);
+    if (!intro || intro.status === 'show' || withOfp.size === 0) return undefined;
+    let cancelled = false;
+    (async () => {
+      const have = readTracks();
+      const todo = new Map();
+      for (const f of flights) {
+        if (!withOfp.has(f.id) || !f.departure || !f.arrival) continue;
+        const route = `${toIata(f.departure)}-${toIata(f.arrival)}`;
+        if (!have[route] && !todo.has(route)) todo.set(route, f.id);
+      }
+      for (const [route, id] of todo) {
+        if (cancelled) return;
+        try {
+          const record = await getOFP(id);
+          if (!record?.data) continue;
+          const parsed = await processPdfFile(new Blob([record.data], { type: 'application/pdf' }));
+          saveTrack(route, trackFromText(parsed?.rawTextPreview));
+        } catch { /* unreadable OFP: this route stays a direct line */ }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [intro, ofpFlightIds, flights]);
+
+  const toggleIntro = () => {
+    const on = !introOn;
+    setIntroEnabled(on);
+    setIntroOn(on);
+    notify(on ? 'The year globe will show when the app opens' : 'Year globe turned off on this device', 'success');
+  };
+
   // ─── COMPUTED VALUES ─────────────────────────────────
   // Every view shows exactly one year. Live storage holds last year's rows
   // until March 1, so rows are picked by date; a closed year is read-only.
@@ -1336,6 +1386,8 @@ export default function FlightSyncSystem() {
           readOnly={isArchiveView}
           onRescoreOfps={() => setRescoreConfirm(true)}
           rescoreBusy={rescoreBusy}
+          introOn={introOn}
+          onToggleIntro={toggleIntro}
           exportToCSV={exportToCSV}
           handleExportICS={handleExportICS}
         />
@@ -1377,6 +1429,9 @@ export default function FlightSyncSystem() {
       // the opt-in toggle.
       ...(isFullscreen || isMobilePlatformDevice ? { position: "fixed", inset: 0, zIndex: 99999, overflowY: "auto", width: "100vw", height: "100vh" } : {}),
     }}>
+      {intro?.status === 'show' && (
+        <YearGlobe flights={flights} today={intro.today} tracks={intro.tracks} onDone={() => setIntro((prev) => ({ ...prev, status: 'done' }))} />
+      )}
       {/* ─── NOTIFICATION TOAST ───────────────────────── */}
       {notification && (
         <div className="notification-toast" style={{
