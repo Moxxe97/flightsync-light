@@ -48,8 +48,10 @@ export function lastModifiedMs(row) {
 
 // Flight identity: date + normalised flight number (AC50 = AC0050); a row
 // without either is identified by its id so hand-entered flights never merge.
+// With no id either there is no identity at all: null, which mergeRows (and
+// every other caller) never matches to another row.
 export function flightRowKey(f) {
-  return f.date && f.flightNumber ? flightKey(f) : 'id:' + f.id;
+  return f.date && f.flightNumber ? flightKey(f) : (f.id != null ? 'id:' + f.id : null);
 }
 
 // One row per key. On a collision the newer _lastModified wins (a tie keeps the

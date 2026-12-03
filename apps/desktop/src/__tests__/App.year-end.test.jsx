@@ -284,6 +284,39 @@ describe('late imports join the archived flight', () => {
   });
 });
 
+describe('hand-entered flights with no id and no flight number', () => {
+  // isValidFlight accepts flightNumber '' and no id, so a JSON import can bring
+  // such rows in. With no usable key they must never be collapsed together.
+  const mine = { date: '2027-01-03', flightNumber: '', departure: 'YUL', arrival: 'YYZ', totalTime: 1, canadianTime: 1 };
+  const theirs = { date: '2027-01-04', flightNumber: '', departure: 'YYZ', arrival: 'YUL', totalTime: 2, canadianTime: 2 };
+  async function importJson(rows, button) {
+    const text = JSON.stringify({ version: '2.0.0', exportDate: '2027-01-05T00:00:00.000Z', deviceId: 'DEV', data: { flights: rows, residence: [] } });
+    await act(async () => {
+      fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File([text], 'backup.json', { type: 'application/json' })] } });
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: button })); });
+    await flush();
+  }
+  const liveTimes = () => JSON.parse(window.localStorage.getItem('ac-flights-data')).map((f) => f.totalTime).sort();
+
+  it('a merge import adds one next to another already on the device', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([mine]));
+    await renderApp();
+    await importJson([theirs], /Merge/);
+    expect(liveTimes()).toEqual([1, 2]);
+  });
+
+  it('a restore keeps both', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([mine]));
+    await renderApp();
+    await importJson([theirs], /Replace all|Restore \(keep newer\)/);
+    expect(liveTimes()).toEqual([1, 2]);
+  });
+});
+
 describe('restores never lose newer data', () => {
   const f26 = { id: 'f26', date: '2026-12-28', flightNumber: 'AC0870', departure: 'YUL', arrival: 'YYZ', totalTime: 9, canadianTime: 3, _lastModified: '2026-12-29T00:00:00.000Z' };
   const f27 = { id: 'f27', date: '2027-01-03', flightNumber: 'AC0100', departure: 'YUL', arrival: 'YYZ', totalTime: 2, canadianTime: 2, _lastModified: '2027-01-04T00:00:00.000Z' };

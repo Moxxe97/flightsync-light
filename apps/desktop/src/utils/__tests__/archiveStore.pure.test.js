@@ -130,6 +130,14 @@ describe('mergeYearData — one row per flight, newest wins', () => {
     const { flights } = mergeYearData(undefined, { flights: [{ id: 'a', date: '2026-05-01' }, { id: 'b', date: '2026-05-01' }] });
     expect(flights).toHaveLength(2);
   });
+  it('hand-entered flights with no id and no flight number are never collapsed', () => {
+    // Reachable through a JSON import: isValidFlight accepts flightNumber '' and no id.
+    const a = { date: '2026-05-01', flightNumber: '', totalTime: 1 };
+    const b = { date: '2026-05-02', flightNumber: '', totalTime: 2 };
+    expect(mergeYearData(undefined, { flights: [a, b] }).flights).toEqual([a, b]);
+    expect(mergeYearData({ flights: [a] }, { flights: [b] }).flights).toEqual([a, b]);
+    expect(mergeRows([a], [b], flightRowKey, { tie: 'incoming' })).toEqual([a, b]);
+  });
   it('existing duplicates collapse to the newest', () => {
     const existing = { flights: [
       { id: 'x1', date: '2026-05-01', flightNumber: 'AC50', totalTime: 5, _lastModified: '2026-06-01T00:00:00Z' },

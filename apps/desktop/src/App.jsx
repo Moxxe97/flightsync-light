@@ -969,9 +969,10 @@ export default function FlightSyncSystem() {
       // Archived rows count too: a closed year can't be edited, so a second
       // copy of one of its flights would double-count and could not be deleted.
       const archivedFlights = flightsIncludingArchived([], archiveYears);
+      // A row with no key (no id, no date or flight number) matches nothing.
       const existingKeys = new Set([...flights, ...archivedFlights].map(flightRowKey));
       const newFlights = incomingFlights
-        .filter((f) => !existingKeys.has(flightRowKey(f)))
+        .filter((f) => { const k = flightRowKey(f); return k == null || !existingKeys.has(k); })
         .map((f) => ({ ...f, _lastModified: timestamp, _deviceId: deviceId }));
       finalFlights = [...flights, ...newFlights];
 

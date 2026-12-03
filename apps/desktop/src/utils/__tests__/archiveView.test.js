@@ -33,6 +33,11 @@ describe('selectDisplayData', () => {
     expect(r.residence.map((d) => d.date)).toEqual(['2027-01-02']);
   });
 
+  it('shows every hand-entered flight that has no id and no flight number', () => {
+    const flights = [{ date: '2027-01-03', flightNumber: '', totalTime: 1 }, { date: '2027-01-04', flightNumber: '', totalTime: 2 }];
+    expect(selectDisplayData({ viewYear: null, today: jan5, flights, residence: [], archiveYears: [] }).flights).toEqual(flights);
+  });
+
   it('undated live flights appear only in the current-year view', () => {
     const flights = [{ id: 'x' }];
     expect(selectDisplayData({ viewYear: null, today: jan5, flights, residence: [], archiveYears: [] }).flights).toHaveLength(1);
