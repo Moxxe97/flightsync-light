@@ -63,3 +63,23 @@ describe('mergeImportedFlights matches flight numbers like the reconcile', () =>
     expect(mergeImportedFlights([stored], [other], { timestamp: 1, deviceId: 'D' }).flights).toHaveLength(2);
   });
 });
+
+// An OFP whose route could not be read must not wipe the route already stored
+// from the pay summary or the calendar.
+describe('mergeImportedFlights keeps stored values over unread ones', () => {
+  it('keeps the stored route and date when the OFP route is empty, still updating the rest', () => {
+    const stored = { id: 'f-1', date: '2026-03-11', flightNumber: 'AC0050', departure: 'YUL', arrival: 'LHR', totalTime: 6, canadianTime: 1 };
+    const parsed = { id: 'pdf-AC0050-2026-03-11-0', date: '2026-03-11', flightNumber: 'AC0050', departure: '', arrival: '', totalTime: 6.4, canadianTime: 1.2 };
+    const { flights, updated, added } = mergeImportedFlights([stored], [parsed], { timestamp: 5, deviceId: 'D' });
+    expect(updated).toBe(1);
+    expect(added).toBe(0);
+    expect(flights[0]).toMatchObject({ id: 'f-1', departure: 'YUL', arrival: 'LHR', totalTime: 6.4, canadianTime: 1.2, _lastModified: 5 });
+  });
+
+  it('also keeps the route of a flight that holds a paid block', () => {
+    const stored = { id: 'f-2', date: '2026-03-12', flightNumber: 'AC0051', departure: 'LHR', arrival: 'YUL', totalTime: 7, canadianTime: 2, blockSource: 'summary' };
+    const parsed = { id: 'pdf-AC0051-2026-03-12-0', date: '2026-03-12', flightNumber: 'AC0051', departure: '', arrival: '', totalTime: 7.2, canadianTime: 2.4 };
+    const { flights } = mergeImportedFlights([stored], [parsed], { timestamp: 5, deviceId: 'D' });
+    expect(flights[0]).toMatchObject({ id: 'f-2', departure: 'LHR', arrival: 'YUL', totalTime: 7, blockSource: 'summary' });
+  });
+});

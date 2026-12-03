@@ -42,13 +42,17 @@ export function mergeImportedFlights(existing, incoming, { timestamp, deviceId }
     } else {
       // Keep the existing id; overlay the parsed fields + fresh sync metadata.
       const prev = flights[idx];
-      let overlay = entry;
+      // An unreadable date/route comes in as '' (nothing is invented): it must
+      // never wipe a real value already stored (pay summary, calendar).
+      const kept = { ...entry };
+      for (const k of ['date', 'departure', 'arrival']) if (kept[k] === '') delete kept[k];
+      let overlay = kept;
       // A paid block from the pay summary outranks an OFP's scheduled block: keep
       // the paid hours, take the incoming row's Canadian share (owner's decision
       // 2026-12-02), and remember the OFP's scheduled block.
       if (prev.blockSource === 'summary' && entry.blockSource !== 'summary' && prev.totalTime > 0) {
         overlay = {
-          ...entry,
+          ...kept,
           totalTime: prev.totalTime,
           canadianTime: rescaleTo(entry, prev.totalTime),
           blockSource: 'summary',
