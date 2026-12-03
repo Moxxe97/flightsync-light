@@ -60,6 +60,7 @@ export const AIRPORTS = {
   MXP: { lat: 45.63, lon:    8.72 },
   VCE: { lat: 45.50, lon:   12.35 },
   NAP: { lat: 40.88, lon:   14.29 },
+  CTA: { lat: 37.47, lon:   15.07 },
   ATH: { lat: 37.94, lon:   23.95 },
   EDI: { lat: 55.95, lon:   -3.37 },
   DUB: { lat: 53.42, lon:   -6.27 },
