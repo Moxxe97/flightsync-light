@@ -1311,6 +1311,7 @@ export default function FlightSyncSystem() {
       {activeSection === "data" && (
         <DataTab
           flights={displayFlights}
+          allFlights={flights}
           residence={displayResidence}
           ofpFlightIds={ofpFlightIds}
           setOfpModalFlightId={setOfpModalFlightId}

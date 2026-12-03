@@ -3,6 +3,10 @@ import PdfImportCard from '../PdfImportCard';
 
 export default function DataTab({
   flights,
+  // Every live flight, not only the viewed year's: until March 1 last year's
+  // rows are still live, and a pay summary or flight plan dropped in either
+  // year's view must match them (paid block, missing list, OFP id).
+  allFlights = flights,
   residence,
   ofpFlightIds,
   setOfpModalFlightId,
@@ -21,7 +25,7 @@ export default function DataTab({
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
       {!readOnly && (
-        <PdfImportCard onImport={handlePdfImport} onPaidBlocks={handlePaidBlocks} notify={notify} storedFlights={flights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
+        <PdfImportCard onImport={handlePdfImport} onPaidBlocks={handlePaidBlocks} notify={notify} storedFlights={allFlights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
       )}
       <div className="card">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
