@@ -61,6 +61,8 @@ vi.mock('@flightsync/core/idb', () => ({
   getAllOFPFlightIds: async () => new Set(),
   getAllBoardingPassInfo: async () => [],
   getAllArchiveYears: async () => [],
+  getArchiveYear: async () => null,
+  saveArchiveYear: async () => {},
 }));
 vi.mock('../utils/icsExport', () => ({
   exportICS: vi.fn(),
