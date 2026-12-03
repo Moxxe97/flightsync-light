@@ -66,7 +66,7 @@ vi.mock('../utils/driveBackup', async () => {
     ...actual,
     listBackups: async () => [{ fileId: 'BK', deviceId: 'D', platform: 'desktop', flights: 1, days: 0, archivedFlights: 0, exportedAt: '2026-12-20T00:00:00.000Z', legacy: false }],
     downloadBackup: async () => driveBackupMocks.backupText,
-    restoreBlobs: async (flights) => { driveBackupMocks.blobCalls.push(flights); return { ofps: 0, boardingPasses: 0, skipped: 0 }; },
+    restoreBlobs: async (flights, opts) => { driveBackupMocks.blobCalls.push({ flights, opts }); return { ofps: 0, boardingPasses: 0, skipped: 0 }; },
   };
 });
 vi.mock('../components/tabs/ArchiveTab', () => ({ default: () => <div data-testid="tab-archive" /> }));
@@ -321,15 +321,15 @@ describe('restores never lose newer data', () => {
     expect(rows.find((f) => f.id === 'f27')).toBeTruthy();
   });
 
-  it('restore asks for the flight plans under the backup ids as well as the live ids', async () => {
+  it('restore maps the backup id of a merged flight to the live id for flight plans', async () => {
     vi.setSystemTime(new Date(2027, 0, 5, 12));
     window.localStorage.setItem('ac-flights-data', JSON.stringify([{ ...f26, id: 'live-id' }]));
     await renderApp();
     driveBackupMocks.blobCalls.length = 0;
     await restoreDrive(snapshot([{ ...f26, id: 'backup-id' }], []));
-    const ids = driveBackupMocks.blobCalls[0].map((f) => f.id);
-    expect(ids).toContain('live-id');
-    expect(ids).toContain('backup-id');
+    const { flights, opts } = driveBackupMocks.blobCalls[0];
+    expect(flights.map((f) => f.id)).toContain('backup-id');
+    expect([...opts.idMap.entries()]).toEqual([['backup-id', 'live-id']]);
   });
 
   it('JSON "replace" import keeps entries newer on this device', async () => {

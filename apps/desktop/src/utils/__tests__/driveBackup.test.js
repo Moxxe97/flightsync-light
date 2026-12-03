@@ -393,3 +393,40 @@ describe('persistRestoreData ordering (M6a)', () => {
     expect(calls).toEqual([keys.FLIGHTS, keys.RESIDENCE]); // SETTINGS never reached
   });
 });
+
+describe('restoreBlobs id map (same flight, different ids)', () => {
+  const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 1, 2]);
+  const flights = [{ id: 'live-id', date: '2025-01-01', flightNumber: 'AC100' }, { id: 'backup-id', date: '2025-01-01', flightNumber: 'AC100' }];
+  const idMap = new Map([['backup-id', 'live-id']]);
+  let downloaded;
+  beforeEach(() => {
+    downloaded = 0;
+    globalThis.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      const dec = decodeURIComponent(u);
+      if (dec.includes(`name='${BACKUP_FOLDER}'`)) return okJson({ files: [{ id: 'ROOT' }] });
+      if (dec.includes("name='ofps'")) return okJson({ files: [{ id: 'OFPF' }] });
+      if (dec.includes("name='boarding-passes'")) return okJson({ files: [] });
+      if (dec.includes("'OFPF' in parents")) return okJson({ files: [{ id: 'PDF1', name: 'ofp-backup-id.pdf' }] });
+      if (u.includes('alt=media')) { downloaded++; return { ok: true, status: 200, arrayBuffer: async () => PDF.slice().buffer }; }
+      return okJson({ files: [] });
+    });
+  });
+
+  it('saves the plan under the live id and nothing under the backup id', async () => {
+    const idb = await import('@flightsync/core/idb');
+    idb.saveOFP.mockClear();
+    const out = await restoreBlobs(flights, { idMap, localOfpIds: new Set() });
+    expect(out.ofps).toBe(1);
+    expect(idb.saveOFP.mock.calls.map((c) => c[0])).toEqual(['live-id']);
+  });
+
+  it('keeps an OFP the live id already has: nothing downloaded or overwritten', async () => {
+    const idb = await import('@flightsync/core/idb');
+    idb.saveOFP.mockClear();
+    const out = await restoreBlobs(flights, { idMap, localOfpIds: new Set(['live-id']) });
+    expect(idb.saveOFP).not.toHaveBeenCalled();
+    expect(downloaded).toBe(0);
+    expect(out.ofps).toBe(0);
+  });
+});

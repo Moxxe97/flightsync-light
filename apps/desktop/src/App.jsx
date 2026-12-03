@@ -539,6 +539,15 @@ export default function FlightSyncSystem() {
     const nextFlights = mergeRows(liveFlights, restoredFlights, flightRowKey, { tie: 'incoming' });
     const nextResidence = mergeRows(liveResidence, restoredResidence, (r) => r.date, { tie: 'incoming' });
 
+    // A flight on both sides keeps the live id: map the backup's id to it, so
+    // the backup's flight plan is filed under the row that carries the flight.
+    const idByKey = new Map(nextFlights.map((f) => [flightRowKey(f), f.id]));
+    const backupIdMap = new Map();
+    for (const f of restoredFlights) {
+      const target = idByKey.get(flightRowKey(f));
+      if (target != null && target !== f.id) backupIdMap.set(f.id, target);
+    }
+
     try {
       await persistRestoreData(storage, STORAGE_KEYS, {
         flights: nextFlights, residence: nextResidence, settings: nextSettings,
@@ -558,7 +567,10 @@ export default function FlightSyncSystem() {
     try {
       // Flight plans of archived flights too: restoreBlobs only restores an OFP
       // whose flight is in the list it is given.
-      const { ofps, boardingPasses, skipped } = await restoreBlobs([...nextFlights, ...restoredFlights, ...archives.flatMap((a) => a.flights)]);
+      const { ofps, boardingPasses, skipped } = await restoreBlobs(
+        [...nextFlights, ...restoredFlights, ...archives.flatMap((a) => a.flights)],
+        { idMap: backupIdMap, localOfpIds: await getAllOFPFlightIds() },
+      );
       const skippedNote = skipped ? ` · ${skipped} skipped (invalid format)` : '';
       if (ofps || boardingPasses || skipped) {
         // 'error' when everything that came off Drive was rejected by the M8
