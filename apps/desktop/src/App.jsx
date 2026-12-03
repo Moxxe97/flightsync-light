@@ -1165,11 +1165,13 @@ export default function FlightSyncSystem() {
   // until March 1, so rows are picked by date; a closed year is read-only.
   const today = new Date();
   const currentYear = today.getFullYear();
-  const { flights: displayFlights, residence: displayResidence, readOnly: isArchiveView, year: displayYear } = useMemo(
+  const { flights: displayFlights, residence: displayResidence, year: displayYear } = useMemo(
     () => selectDisplayData({ viewYear, flights, residence, archiveYears, today: new Date() }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- currentYear re-runs it when the clock crosses New Year
     [viewYear, flights, residence, archiveYears, currentYear],
   );
+  // Not inside the memo: the clock moving past Mar 1 must close the year on the next render.
+  const isArchiveView = isClosedYear(displayYear, today);
   const hasAnyData = flights.length > 0 || residence.length > 0 || archiveYears.length > 0;
   const viewedYear = Number(displayYear);
   const { totalHours, canadianHours, canadianTimePct } = useMemo(

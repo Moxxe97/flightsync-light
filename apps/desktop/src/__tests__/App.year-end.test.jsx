@@ -33,19 +33,25 @@ vi.mock('@flightsync/core/idb', () => ({
   getArchiveYear: async (y) => archiveRecords.find((r) => r.year === y) || null,
   saveArchiveYear: (...a) => saveArchiveYearMock(...a),
   getOFP: async () => null,
+  getBoardingPassesForDate: async () => [],
+  saveBoardingPass: async () => {},
+  deleteBoardingPass: async () => {},
 }));
 vi.mock('../utils/icsExport', () => ({ exportICS: vi.fn() }));
 vi.mock('../components/tabs/DashboardTab', () => ({
-  default: ({ flights, residence, hasAnyData }) => (
+  default: ({ flights, residence, hasAnyData, readOnly }) => (
     <div data-testid="tab-dashboard">
       <span data-testid="dash-flights">{flights.map((f) => f.date).join(',')}</span>
       <span data-testid="dash-residence">{residence.map((r) => r.date).join(',')}</span>
+      <span data-testid="dash-readonly">{String(readOnly)}</span>
       <span data-testid="dash-has-any">{String(hasAnyData)}</span>
     </div>
   ),
 }));
-vi.mock('../components/tabs/DataTab', () => ({ default: () => <div data-testid="tab-data" /> }));
-vi.mock('../components/tabs/CalendarTab', () => ({ default: () => <div data-testid="tab-calendar" /> }));
+vi.mock('../components/tabs/DataTab', () => ({ default: ({ readOnly }) => <div data-testid="tab-data">{String(readOnly)}</div> }));
+vi.mock('../components/tabs/CalendarTab', () => ({
+  default: ({ setDayPanelDate }) => <button data-testid="tab-calendar" onClick={() => setDayPanelDate('2026-12-15')}>pick day</button>,
+}));
 vi.mock('../components/tabs/BackupTab', () => ({ default: () => <div data-testid="tab-backup" /> }));
 vi.mock('../components/tabs/ArchiveTab', () => ({ default: () => <div data-testid="tab-archive" /> }));
 vi.mock('../components/tabs/HistoryTab', () => ({ default: () => <div data-testid="tab-history" /> }));
@@ -159,5 +165,59 @@ describe('one year per view', () => {
     const rows = screen.getByTestId('dash-residence').textContent.split(',').filter(Boolean);
     expect(rows).toHaveLength(5);
     expect(new Set(rows.map((d) => d.slice(0, 4))).size).toBe(1);
+  });
+
+  it('readOnly follows the clock across Feb 28 to Mar 1 with no other state change', async () => {
+    vi.setSystemTime(new Date(2027, 1, 28, 23, 59));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    expect(screen.getByTestId('dash-readonly').textContent).toBe('false');
+    vi.setSystemTime(new Date(2027, 2, 1, 0, 1));
+    fireEvent.click(screen.getByRole('button', { name: /^data/i }));
+    await flush();
+    expect(screen.getByTestId('tab-data').textContent).toBe('true');
+  });
+
+  it('Dashboard and Data get readOnly false for 2026 on Jan 5 and true on Mar 2', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26]));
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    expect(screen.getByTestId('dash-readonly').textContent).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: /^data/i }));
+    await flush();
+    expect(screen.getByTestId('tab-data').textContent).toBe('false');
+    cleanup();
+    window.localStorage.clear();
+    vi.setSystemTime(new Date(2027, 2, 2, 12));
+    archiveRecords = [{ year: '2026', flights: [f26], residence: [] }];
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    expect(screen.getByTestId('dash-readonly').textContent).toBe('true');
+  });
+
+  it('saving a day in the 2026 view keeps the 2027 rows', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify([...days]));
+    await renderApp();
+    fireEvent.change(screen.getByTitle('View an archived year'), { target: { value: '2026' } });
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: /^calendar/i }));
+    await flush();
+    fireEvent.click(screen.getByTestId('tab-calendar'));
+    await flush();
+    const opt = await screen.findAllByRole('button');
+    const canada = opt.find((b) => /canada/i.test(b.textContent) && !/calendar/i.test(b.textContent));
+    fireEvent.click(canada);
+    await flush();
+    const saved = JSON.parse(window.localStorage.getItem('ac-residence-data'));
+    expect(saved.map((r) => r.date)).toEqual([...saved.map((r) => r.date)].sort());
+    expect(saved.find((r) => r.date === '2026-12-15')).toBeTruthy();
+    expect(saved.filter((r) => r.date.startsWith('2027-')).length).toBe(2);
+    expect(saved).toHaveLength(8);
   });
 });
