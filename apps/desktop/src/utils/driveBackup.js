@@ -325,7 +325,11 @@ export function blobMime(bytes) {
 // `bp-${date}-${n}.${ext}` (bpFileName); flight metadata for saveOFP comes from
 // the restored flights list. Mirrors the per-file logic of driveArchive's
 // downloadYear (saveOFP(flightId, {...}); saveBoardingPass(date, File)).
-export async function restoreBlobs(restoredFlights) {
+//
+// idMap (backup flight id -> id of the row it merged into) and localOfpIds (ids
+// that already have an OFP on this device): a plan is saved under the merged
+// row's id, and one the device already holds is kept, never downloaded over.
+export async function restoreBlobs(restoredFlights, { idMap = null, localOfpIds = null } = {}) {
   const token = await requireToken();
   const folderId = await findByName(token, BACKUP_FOLDER, { mimeType: FOLDER_MIME });
   if (!folderId) return { ofps: 0, boardingPasses: 0, skipped: 0 };
@@ -341,12 +345,14 @@ export async function restoreBlobs(restoredFlights) {
       const flightId = file.name.replace(/^ofp-/, '').replace(/\.pdf$/i, '');
       const flight = byId.get(flightId);
       if (!flight) continue; // blob without a restored flight row — leave it on Drive
+      const targetId = idMap?.get(flightId) ?? flightId;
+      if (localOfpIds?.has(targetId)) continue; // keep the OFP already on this device
       const bytes = await downloadBytes(token, file.id);
       if (!isValidOfpBlob(bytes)) { skipped++; continue; } // M8: not a real/oversized PDF — never overwrite a real OFP
-      await saveOFP(flightId, {
+      await saveOFP(targetId, {
         date: flight.date,
         flightNumber: flight.flightNumber,
-        fileName: file.name,
+        fileName: targetId === flightId ? file.name : `ofp-${targetId}.pdf`,
         data: bytes,
         pageCount: null,
       });

@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import DataTab from '../DataTab';
 
 afterEach(cleanup);
@@ -17,6 +17,21 @@ const baseProps = {
 };
 
 describe('DataTab read-only gating', () => {
+  it('an archived year can still be exported', () => {
+    const csv = vi.fn(); const ics = vi.fn();
+    render(<DataTab {...baseProps} readOnly exportToCSV={csv} handleExportICS={ics} />);
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+    fireEvent.click(screen.getByRole('button', { name: /\.ics/i }));
+    expect(csv).toHaveBeenCalledTimes(1);
+    expect(ics).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/import/i)).toBeNull();
+  });
+
+  it('shows no export buttons when editable (BackupTab owns them)', () => {
+    render(<DataTab {...baseProps} exportToCSV={() => {}} handleExportICS={() => {}} />);
+    expect(screen.queryByRole('button', { name: /export csv/i })).toBeNull();
+  });
+
   it('hides PDF import and delete, keeps the OFP viewer button, when readOnly', () => {
     render(<DataTab {...baseProps} readOnly />);
     expect(screen.queryByText(/PDF IMPORT/i)).toBeNull();

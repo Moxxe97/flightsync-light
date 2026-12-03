@@ -1,4 +1,5 @@
 import Icons from '../Icons';
+import { computeFiscalYear } from '@flightsync/core/tax';
 import { tallyResidence } from '../../utils/residence';
 
 export default function ArchiveTab({ archiveYears, expandedArchiveYear, setExpandedArchiveYear, onOpenYear, onBackupToDrive, onRestoreFromDrive }) {
@@ -34,9 +35,8 @@ export default function ArchiveTab({ archiveYears, expandedArchiveYear, setExpan
         )}
         {archiveYears.map(({ year, flights: af, residence: ar }) => {
         const isOpen = expandedArchiveYear === year;
-        const totalDistance = af.reduce((s, f) => s + (f.distance || 0), 0);
-        const totalCanadianDistance = af.reduce((s, f) => s + (f.canadianDistance || 0), 0);
-        const canadianPct = totalDistance > 0 ? ((totalCanadianDistance / totalDistance) * 100).toFixed(0) : 0;
+        // Tax proportion is time-based (canadianTime / totalTime).
+        const canadianPct = computeFiscalYear(af, Number(year)).canadianTimePct;
         // Same counter as the Dashboard and the Calendar (distinct dates,
         // location-less rows untracked) so archived years can never disagree.
         const { canada: daysCanada, outside: daysOutside } = tallyResidence(ar);
@@ -105,7 +105,7 @@ export default function ArchiveTab({ archiveYears, expandedArchiveYear, setExpan
                             <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#a0aec0" }}>{f.totalTime?.toFixed(1)}h</td>
                             <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#f59e0b" }}>{f.canadianTime?.toFixed(1)}h</td>
                             <td className="mono" style={{ padding: "10px 12px", fontSize: 13, color: "#10b981" }}>
-                              {f.distance > 0 ? ((f.canadianDistance / f.distance) * 100).toFixed(0) : 0}%
+                              {f.totalTime > 0 ? ((f.canadianTime / f.totalTime) * 100).toFixed(0) : 0}%
                             </td>
                           </tr>
                         ))}

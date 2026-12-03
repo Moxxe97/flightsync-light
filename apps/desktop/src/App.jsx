@@ -10,7 +10,8 @@ import {
 import { isMobilePlatform, getPlatform } from './utils/platform';
 import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
-import { selectDisplayData, archiveYearList, adjacentYear, flightsIncludingArchived } from './utils/archiveView';
+import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, adoptArchivedIds } from './utils/archiveView';
+import { firstOpenYear, isClosedYear } from './utils/yearWindow';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
@@ -19,7 +20,7 @@ import BoardingPassModal from './components/BoardingPassModal';
 const OFPModal = lazy(() => import('./components/OFPModal'));
 import DayPanel from './components/DayPanel';
 import { getAllOFPFlightIds, getAllBoardingPassInfo, getArchiveYear, getOFP } from '@flightsync/core/idb';
-import { listArchiveYears, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
+import { listArchiveYears, flightRowKey, mergeRows, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
 import { backupYearToDrive, backupAllYears, restoreAllFromDrive } from './utils/driveArchive';
 import { parseBackupJson, sanitizeStoredRows, isValidFlight } from './utils/importValidation';
 import { wipeLocalData } from './utils/wipeDevice';
@@ -27,6 +28,7 @@ import { decodeIpcText } from './utils/decodeIpcText';
 import { importKind } from './utils/importKind';
 import { buildFlightsCsv, looksLikeFlightRow } from './utils/exportCsv';
 import { saveExportFile } from './utils/saveExportFile';
+import { exportFileName } from './utils/exportFileName';
 import Icons from './components/Icons';
 import { SECTIONS } from './navigation/sections';
 import { useIsMobile } from './utils/useIsMobile';
@@ -35,7 +37,7 @@ import MobileHomeMenu from './components/MobileHomeMenu';
 import MobileSectionHeader from './components/MobileSectionHeader';
 import { now, formatDate, timeSince } from '@flightsync/core/util';
 import { mergeImportedFlights } from '@flightsync/core/parsing/merge-flights';
-import { processPdfFile, normalizeFlightAirports, flightKey } from '@flightsync/core/parsing';
+import { processPdfFile, normalizeFlightAirports } from '@flightsync/core/parsing';
 import { rescoreAllFromOfps } from './utils/rescoreOfps';
 import HistoryTab from './components/tabs/HistoryTab';
 import ArchiveTab from './components/tabs/ArchiveTab';
@@ -211,14 +213,16 @@ export default function FlightSyncSystem() {
   // ─── AUTO-ARCHIVE PREVIOUS-YEAR FLIGHTS ────────────────
   const archiveFiredRef = useRef(false);
   useEffect(() => {
-    if (!migrationDone) return;
-    if (flights.length === 0) return;          // not loaded yet
+    if (isLoading || !migrationDone) return;   // data not loaded yet
     if (archiveFiredRef.current) return;       // already ran this session
     archiveFiredRef.current = true;            // set immediately to prevent re-runs
 
-    const currentYear = String(new Date().getFullYear());
-    const toArchive = flights.filter(f => f.date && !f.date.startsWith(currentYear));
-    if (toArchive.length === 0) return;        // nothing to archive
+    // Last year stays live (editable) until March 1, local time. Rows with no
+    // date stay live.
+    const openFrom = firstOpenYear(new Date());
+    const isPast = (r) => r.date && Number(r.date.slice(0, 4)) < openFrom;
+    const toArchive = flights.filter(isPast);
+    const toArchiveRes = residence.filter(isPast);
 
     // Group flights by year
     const byYear = {};
@@ -227,16 +231,16 @@ export default function FlightSyncSystem() {
       if (!byYear[yr]) byYear[yr] = [];
       byYear[yr].push(f);
     }
+    // Build the year set from BOTH flights and residence so a past year that
+    // has residence days but no flights is still archived.
+    const pastYears = new Set([...Object.keys(byYear), ...toArchiveRes.map((r) => r.date.slice(0, 4))]);
+    if (pastYears.size === 0) return;          // nothing to archive
 
     (async () => {
       const ofpFlightIds = [...await getAllOFPFlightIds()];
       const bpDates = (await getAllBoardingPassInfo()).map((b) => b.date);
 
       // Archive flights + residence per past year into the IndexedDB store.
-      // Build the year set from BOTH flights and residence so a past year that
-      // has residence days but no flights is still archived.
-      const toArchiveRes = residence.filter((r) => r.date && !r.date.startsWith(currentYear));
-      const pastYears = new Set([...Object.keys(byYear), ...toArchiveRes.map((r) => r.date.slice(0, 4))]);
       for (const yr of pastYears) {
         const yrFlights = byYear[yr] || [];
         const yrResidence = residence.filter((r) => r.date && r.date.slice(0, 4) === yr);
@@ -244,8 +248,8 @@ export default function FlightSyncSystem() {
       }
 
       // Remove archived entries from the active store (unchanged behaviour).
-      const toKeep = flights.filter((f) => !f.date || f.date.startsWith(currentYear));
-      const toKeepRes = residence.filter((r) => !r.date || r.date.startsWith(currentYear));
+      const toKeep = flights.filter((f) => !isPast(f));
+      const toKeepRes = residence.filter((r) => !isPast(r));
       await storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(toKeep));
       await storage.set(STORAGE_KEYS.RESIDENCE, JSON.stringify(toKeepRes));
       setFlights(toKeep);
@@ -267,7 +271,7 @@ export default function FlightSyncSystem() {
         }
       }
     })();
-  }, [flights, residence, loadArchives, migrationDone]);
+  }, [flights, residence, loadArchives, migrationDone, isLoading]);
 
   // ─── FULLSCREEN ───────────────────────────────────────
   const toggleFullscreen = useCallback(() => {
@@ -508,24 +512,42 @@ export default function FlightSyncSystem() {
     const archives = incoming.archives || [];
     // A backup made before 0.1.4 can carry raw ICAO codes — normalize on the
     // way in so a restore never reinstates un-normalized rows for the session.
-    const nextFlights = normalizeFlightAirports(
+    const restoredFlights = normalizeFlightAirports(
       Array.isArray(incoming.flights) ? incoming.flights : []
     ).flights;
-    const nextResidence = Array.isArray(incoming.residence) ? incoming.residence : [];
+    const restoredResidence = Array.isArray(incoming.residence) ? incoming.residence : [];
     const nextSettings = (incoming.settings && typeof incoming.settings === 'object')
       ? { ...settings, ...incoming.settings }
       : null;
 
+    // What is on this device right now; the restore is merged into it (one row
+    // per flight/day, newest edit wins, a tie goes to the backup) so entries
+    // added since the backup survive.
+    let liveFlights = flights;
+    let liveResidence = residence;
     try {
       const safeParse = (raw) => { try { return raw ? JSON.parse(raw) : []; } catch { return []; } };
       const currentFlights = await storage.get(STORAGE_KEYS.FLIGHTS);
       const currentResidence = await storage.get(STORAGE_KEYS.RESIDENCE);
+      liveFlights = safeParse(currentFlights?.value);
+      liveResidence = safeParse(currentResidence?.value);
       await storage.set(STORAGE_KEYS.RESTORE_UNDO, JSON.stringify({
         savedAt: now(),
-        flights: safeParse(currentFlights?.value),
-        residence: safeParse(currentResidence?.value),
+        flights: liveFlights,
+        residence: liveResidence,
       }));
     } catch { /* undo snapshot is best-effort; never blocks the restore itself */ }
+    const nextFlights = mergeRows(liveFlights, restoredFlights, flightRowKey, { tie: 'incoming' });
+    const nextResidence = mergeRows(liveResidence, restoredResidence, (r) => r.date, { tie: 'incoming' });
+
+    // A flight on both sides keeps the live id: map the backup's id to it, so
+    // the backup's flight plan is filed under the row that carries the flight.
+    const idByKey = new Map(nextFlights.map((f) => [flightRowKey(f), f.id]));
+    const backupIdMap = new Map();
+    for (const f of restoredFlights) {
+      const target = idByKey.get(flightRowKey(f));
+      if (target != null && target !== f.id) backupIdMap.set(f.id, target);
+    }
 
     try {
       await persistRestoreData(storage, STORAGE_KEYS, {
@@ -546,7 +568,10 @@ export default function FlightSyncSystem() {
     try {
       // Flight plans of archived flights too: restoreBlobs only restores an OFP
       // whose flight is in the list it is given.
-      const { ofps, boardingPasses, skipped } = await restoreBlobs([...nextFlights, ...archives.flatMap((a) => a.flights)]);
+      const { ofps, boardingPasses, skipped } = await restoreBlobs(
+        [...nextFlights, ...restoredFlights, ...archives.flatMap((a) => a.flights)],
+        { idMap: backupIdMap, localOfpIds: await getAllOFPFlightIds() },
+      );
       const skippedNote = skipped ? ` · ${skipped} skipped (invalid format)` : '';
       if (ofps || boardingPasses || skipped) {
         // 'error' when everything that came off Drive was rejected by the M8
@@ -570,7 +595,7 @@ export default function FlightSyncSystem() {
     // Rows the parser left out stay on screen until dismissed (the backup on
     // Drive itself is unchanged).
     if (preview.skipped.length) setRestoreReport(preview.skipped);
-  }, [settings, notify, refreshOFPIds, refreshBoardingPassDates, restoreArchives]);
+  }, [settings, flights, residence, notify, refreshOFPIds, refreshBoardingPassDates, restoreArchives]);
 
   // Proactive restore offer (new-Mac scenario): signed in with an empty local
   // store + a backup found on the account → offer to restore once per session.
@@ -597,12 +622,14 @@ export default function FlightSyncSystem() {
     }
     // The empty-state guard lives in runDriveBackup (single source of truth) —
     // it notifies "No data to back up" and bails before any Drive PATCH.
-    const timestamp = now();
+    // A missing _lastModified stays missing: stamping an untouched legacy row
+    // with "now" would make it outrank a real correction from another device
+    // at the next restore (newest edit wins).
     const flightPayload = JSON.stringify(
-      flights.map((f) => ({ ...f, _lastModified: f._lastModified || timestamp, _deviceId: f._deviceId || deviceId }))
+      flights.map((f) => ({ ...f, _deviceId: f._deviceId || deviceId }))
     );
     const residencePayload = JSON.stringify(
-      residence.map((r) => ({ ...r, _lastModified: r._lastModified || timestamp, _deviceId: r._deviceId || deviceId }))
+      residence.map((r) => ({ ...r, _deviceId: r._deviceId || deviceId }))
     );
     await storage.set(STORAGE_KEYS.FLIGHTS, flightPayload);
     await storage.set(STORAGE_KEYS.RESIDENCE, residencePayload);
@@ -787,26 +814,6 @@ export default function FlightSyncSystem() {
     }
   }, [authUser, runDriveBackup, notify]);
 
-  const exportToCSV = async () => {
-    if (flights.length === 0) {
-      notify("No flights to export", "error");
-      return;
-    }
-    const csv = buildFlightsCsv(flights, ["Date", "Flight", "Departure", "Arrival", "Canada Time (h)", "Total Time (h)", "% Canada"]);
-    try {
-      const { location } = await saveExportFile(
-        `AC-Flights-${new Date().toISOString().split("T")[0]}.csv`,
-        "\ufeff" + csv,
-        "text/csv;charset=utf-8",
-      );
-      notify(location === "downloads" ? "CSV saved to Downloads"
-        : location === "documents" ? "CSV saved — see the Files app"
-        : "CSV export complete", "success");
-    } catch (err) {
-      notify("CSV export failed: " + (err?.message || err), "error");
-    }
-  };
-
   // Tauri WKWebView doesn't reliably open native file pickers from <input type="file">,
   // so in Tauri we open the file via the Tauri dialog + fs plugins and feed the text
   // into the same processImportText pipeline.
@@ -955,17 +962,23 @@ export default function FlightSyncSystem() {
 
     let finalFlights, finalResidence;
     if (strategy === "replace") {
-      finalFlights = incomingFlights;
-      finalResidence = incoming.residence || [];
+      // Not a wipe: one row per flight/day, the newest edit wins, so entries
+      // newer on this device survive (a tie goes to the file).
+      finalFlights = mergeRows(flights, incomingFlights, flightRowKey, { tie: 'incoming' });
+      finalResidence = mergeRows(residence, incoming.residence || [], (r) => r.date, { tie: 'incoming' });
     } else {
       // Same flight key as the reconcile and the OFP merge: "AC50" = "AC0050".
-      const existingKeys = new Set(flights.map(flightKey));
+      // Archived rows count too: a closed year can't be edited, so a second
+      // copy of one of its flights would double-count and could not be deleted.
+      const archivedFlights = flightsIncludingArchived([], archiveYears);
+      // A row with no key (no id, no date or flight number) matches nothing.
+      const existingKeys = new Set([...flights, ...archivedFlights].map(flightRowKey));
       const newFlights = incomingFlights
-        .filter((f) => !existingKeys.has(flightKey(f)))
+        .filter((f) => { const k = flightRowKey(f); return k == null || !existingKeys.has(k); })
         .map((f) => ({ ...f, _lastModified: timestamp, _deviceId: deviceId }));
       finalFlights = [...flights, ...newFlights];
 
-      const existingDays = new Set(residence.map((r) => r.date));
+      const existingDays = new Set([...residence, ...archiveYears.flatMap((a) => a?.residence || [])].map((r) => r.date));
       const newDays = (incoming.residence || [])
         .filter((r) => !existingDays.has(r.date))
         .map((r) => ({ ...r, _lastModified: timestamp, _deviceId: deviceId }));
@@ -1004,19 +1017,6 @@ export default function FlightSyncSystem() {
       } catch (err) {
         notify(`Import complete, but archived years were not restored: ${err.message}`, 'error');
       }
-    }
-  };
-
-  // ─── CALENDAR SYNC ───────────────────────────────────
-  const handleExportICS = async () => {
-    if (flights.length === 0) { notify("No flights to export", "info"); return; }
-    try {
-      const { location } = await exportICS(flights);
-      notify(location === "downloads" ? `.ics saved to Downloads (${flights.length} flights)`
-        : location === "documents" ? `.ics saved — see the Files app (${flights.length} flights)`
-        : `${flights.length} flight(s) exported to .ics`, "success");
-    } catch (err) {
-      notify(".ics export failed: " + (err?.message || err), "error");
     }
   };
 
@@ -1080,17 +1080,26 @@ export default function FlightSyncSystem() {
     // mergeImportedFlights preserves each matched flight's existing id so a
     // re-import overwrites the row in place instead of orphaning it
     // (which would resurrect a duplicate and double-count CRA hours).
-    const { flights: allFlights, added, updated } =
-      mergeImportedFlights(flights, pdfFlights, { timestamp, deviceId });
+    const { flights: allFlights, added, updated, changed } =
+      mergeImportedFlights(flights, adoptArchivedIds(pdfFlights, flights, archiveYears), { timestamp, deviceId });
     // Save flights directly — avoid stale closure bug in syncToCloud
     storage.set(STORAGE_KEYS.FLIGHTS, JSON.stringify(allFlights));
     setFlights(allFlights);
+    // A flight that lands outside the viewed year has no visible row here:
+    // name its year(s) in the notice. Added rows are appended after the old list.
+    const viewed = viewYear ?? String(new Date().getFullYear());
+    const addedRows = allFlights.slice(flights.length);
+    const updatedRows = changed.filter((f) => !addedRows.includes(f));
+    const yearsNote = (rows) => {
+      const years = [...new Set(rows.map((f) => String(f.date || '').slice(0, 4)).filter(Boolean))].sort();
+      return years.some((y) => y !== viewed) ? ` (${years.join(', ')})` : '';
+    };
     const parts = [];
-    if (added) parts.push(`${added} flight(s) imported`);
-    if (updated) parts.push(`${updated} flight(s) updated`);
+    if (added) parts.push(`${added} flight(s) imported${yearsNote(addedRows)}`);
+    if (updated) parts.push(`${updated} flight(s) updated${yearsNote(updatedRows)}`);
     notify(parts.join(', '), 'success');
     refreshOFPIds();
-  }, [flights, deviceId, notify, refreshOFPIds]);
+  }, [flights, archiveYears, deviceId, notify, refreshOFPIds, viewYear]);
 
   // ─── PAID BLOCK FROM A PAY SUMMARY ───────────────────
   // Owner's decision (2026-12-02): the summary's actual paid block replaces the
@@ -1158,13 +1167,19 @@ export default function FlightSyncSystem() {
   }, [flights, ofpFlightIds, deviceId, notify]);
 
   // ─── COMPUTED VALUES ─────────────────────────────────
-  const currentYear = new Date().getFullYear();
-  // Read-only "view a past year": swap the dataset fed to the data tabs.
-  const { flights: displayFlights, residence: displayResidence, readOnly: isArchiveView } = useMemo(
-    () => selectDisplayData({ viewYear, flights, residence, archiveYears }),
-    [viewYear, flights, residence, archiveYears],
+  // Every view shows exactly one year. Live storage holds last year's rows
+  // until March 1, so rows are picked by date; a closed year is read-only.
+  const today = new Date();
+  const currentYear = today.getFullYear();
+  const { flights: displayFlights, residence: displayResidence, year: displayYear } = useMemo(
+    () => selectDisplayData({ viewYear, flights, residence, archiveYears, today: new Date() }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- currentYear re-runs it when the clock crosses New Year
+    [viewYear, flights, residence, archiveYears, currentYear],
   );
-  const viewedYear = viewYear ? Number(viewYear) : currentYear;
+  // Not inside the memo: the clock moving past Mar 1 must close the year on the next render.
+  const isArchiveView = isClosedYear(displayYear, today);
+  const hasAnyData = flights.length > 0 || residence.length > 0 || archiveYears.length > 0;
+  const viewedYear = Number(displayYear);
   const { totalHours, canadianHours, canadianTimePct } = useMemo(
     () => computeAllTimeSummary(displayFlights), [displayFlights]);
   const fiscalYear = useMemo(
@@ -1177,8 +1192,8 @@ export default function FlightSyncSystem() {
 
   // ─── TABS / SECTIONS (single source of truth in ./navigation/sections) ───
   const tabs = SECTIONS;
-  const yearOptions = archiveYearList(archiveYears);
-  const visibleTabs = viewYear ? tabs.filter((t) => !['sync', 'backup'].includes(t.id)) : tabs;
+  const yearOptions = yearList({ archiveYears, flights, residence, today });
+  const visibleTabs = isArchiveView ? tabs.filter((t) => !['sync', 'backup'].includes(t.id)) : tabs;
   const enterYear = (y) => {
     setViewYear(y);
     if (y && (activeSection === 'sync' || activeSection === 'backup')) {
@@ -1187,12 +1202,46 @@ export default function FlightSyncSystem() {
     }
   };
 
-  // If the viewed archived year is no longer available, drop back to live.
+  // If the viewed year is no longer on offer (archive or live rows), drop back to live.
+  const yearOptionsKey = yearOptions.join(',');
   useEffect(() => {
-    if (viewYear && archiveYears.length > 0 && !archiveYears.some((a) => a.year === viewYear)) {
+    if (viewYear && archiveYears.length > 0 && !yearOptionsKey.split(',').includes(viewYear)) {
       setViewYear(null);
     }
-  }, [viewYear, archiveYears]);
+  }, [viewYear, archiveYears, yearOptionsKey]);
+
+  const exportToCSV = async () => {
+    if (displayFlights.length === 0) {
+      notify("No flights to export", "error");
+      return;
+    }
+    const csv = buildFlightsCsv(displayFlights, ["Date", "Flight", "Departure", "Arrival", "Canada Time (h)", "Total Time (h)", "% Canada"]);
+    try {
+      const { location } = await saveExportFile(
+        exportFileName(displayYear, "csv"),
+        "\ufeff" + csv,
+        "text/csv;charset=utf-8",
+      );
+      notify(location === "downloads" ? "CSV saved to Downloads"
+        : location === "documents" ? "CSV saved — see the Files app"
+        : "CSV export complete", "success");
+    } catch (err) {
+      notify("CSV export failed: " + (err?.message || err), "error");
+    }
+  };
+
+  // ─── CALENDAR SYNC ───────────────────────────────────
+  const handleExportICS = async () => {
+    if (displayFlights.length === 0) { notify("No flights to export", "info"); return; }
+    try {
+      const { location } = await exportICS(displayFlights, exportFileName(displayYear, 'ics'));
+      notify(location === "downloads" ? `.ics saved to Downloads (${displayFlights.length} flights)`
+        : location === "documents" ? `.ics saved — see the Files app (${displayFlights.length} flights)`
+        : `${displayFlights.length} flight(s) exported to .ics`, "success");
+    } catch (err) {
+      notify(".ics export failed: " + (err?.message || err), "error");
+    }
+  };
 
   // ─── SECTION CONTENT (shared between desktop tabs and mobile shell) ───
   const sectionContent = (
@@ -1218,6 +1267,7 @@ export default function FlightSyncSystem() {
           exportToCSV={exportToCSV}
           handleImportClick={handleImportClick}
           readOnly={isArchiveView}
+          hasAnyData={hasAnyData}
           pendingSummaryMonths={isArchiveView ? [] : pendingSummaryMonths}
           onImportSummary={openPaySummaryImport}
         />
@@ -1238,6 +1288,7 @@ export default function FlightSyncSystem() {
       {activeSection === "backup" && !isArchiveView && (
         <BackupTab
           flights={flights}
+          exportFlightCount={displayFlights.length}
           authUser={authUser}
           backupState={backupState}
           lastBackup={backupState.lastBackup}
@@ -1272,6 +1323,7 @@ export default function FlightSyncSystem() {
       {activeSection === "data" && (
         <DataTab
           flights={displayFlights}
+          allFlights={flights}
           residence={displayResidence}
           ofpFlightIds={ofpFlightIds}
           setOfpModalFlightId={setOfpModalFlightId}
@@ -1284,6 +1336,8 @@ export default function FlightSyncSystem() {
           readOnly={isArchiveView}
           onRescoreOfps={() => setRescoreConfirm(true)}
           rescoreBusy={rescoreBusy}
+          exportToCSV={exportToCSV}
+          handleExportICS={handleExportICS}
         />
       )}
 
@@ -1379,15 +1433,15 @@ export default function FlightSyncSystem() {
                 <button className="btn btn-primary" onClick={() => executeImport("merge")}>
                   <Icons.Merge /> Merge
                 </button>
-                <button className="btn btn-danger" onClick={() => executeImport("replace")}>
-                  Replace all
+                <button className="btn btn-secondary" onClick={() => executeImport("replace")}>
+                  Restore (keep newer)
                 </button>
                 <button className="btn btn-secondary" onClick={() => setImportPreview(null)}>
                   Cancel
                 </button>
               </div>
               <p style={{ fontSize: 11, color: "#475569", marginTop: 12 }}>
-                Merge = adds new flights without touching existing ones. Replace = overwrites this device's flights and days. Archived years are always added, never replaced.
+                Merge = adds new flights without touching existing ones. Restore = restores the file's flights and days, but entries newer on this device are kept. Archived years are always added, never replaced.
               </p>
             </div>
           </div>
@@ -1452,7 +1506,7 @@ export default function FlightSyncSystem() {
             >
               <option value="">Current year ({currentYear})</option>
               {yearOptions.map((y) => (
-                <option key={y} value={y}>{y} (archive)</option>
+                <option key={y} value={y}>{isClosedYear(y, today) ? `${y} (archive)` : `${y} (open until Feb 28)`}</option>
               ))}
             </select>
           )}
@@ -1502,7 +1556,11 @@ export default function FlightSyncSystem() {
             disabled={!adjacentYear(yearOptions, viewYear, -1)}
             title="Older year"
           >‹</button>
-          <span style={{ fontWeight: 600 }}>📅 Viewing {viewYear} — read-only</span>
+          <span style={{ fontWeight: 600 }}>
+            {isArchiveView
+              ? `📅 Viewing ${viewYear} — read-only`
+              : `📅 Viewing ${viewYear} — open until the end of February, then archived`}
+          </span>
           <button
             className="btn btn-secondary"
             style={{ padding: "4px 10px", fontSize: 12 }}
@@ -1638,7 +1696,7 @@ export default function FlightSyncSystem() {
         message={restoreOffer && (
           <>
             <div style={{ marginBottom: 12 }}>
-              Restoring will REPLACE this device&apos;s flights and residence days with the chosen backup; archived years in it are added, never replaced. A snapshot of the current data is kept locally before the overwrite, but there is no one-click undo button yet.
+              Restoring will MERGE the chosen backup into this device&apos;s flights and residence days (the newest edit of each wins, entries newer on this device are kept); archived years in it are added, never replaced. A snapshot of the current data is kept locally before the restore, but there is no one-click undo button yet.
             </div>
             {/* One backup per device: pick which one to bring back (newest first). */}
             <div role="radiogroup" aria-label="Backups on Google Drive" style={{ display: 'grid', gap: 8, textAlign: 'left' }}>

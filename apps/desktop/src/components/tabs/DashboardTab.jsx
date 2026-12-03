@@ -26,8 +26,9 @@ export default function DashboardTab({
   readOnly = false,
   pendingSummaryMonths = [],
   onImportSummary,
+  hasAnyData = false,
 }) {
-  const isEmpty = flights.length === 0 && residence.length === 0;
+  const hasYearData = flights.length > 0 || residence.length > 0;
   const isConnected = !!authUser;
   const isMobile = useIsMobile();
   const tally = tallyResidence(residence);
@@ -36,7 +37,7 @@ export default function DashboardTab({
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
       {!readOnly && <PaySummaryReminder months={pendingSummaryMonths} onImport={onImportSummary} />}
-      {!readOnly && isEmpty && (
+      {!readOnly && !hasAnyData && (
         <div className="card" style={{ marginBottom: 24, padding: 32, background: "linear-gradient(135deg, #1e3a5f 0%, #0f2340 100%)", border: "1px solid #2a4a6f" }}>
           <div style={{ fontSize: 28, fontWeight: 700, color: "#f1f5f9", marginBottom: 10, textAlign: "center" }}>Welcome to FlightSync Light</div>
           <p style={{ fontSize: 14, color: "#a0aec0", marginBottom: 28, lineHeight: 1.6, textAlign: "center", maxWidth: 560, marginLeft: "auto", marginRight: "auto" }}>
@@ -146,8 +147,9 @@ export default function DashboardTab({
         </div>
       )}
 
-      {flights.length > 0 && (
+      {hasYearData && (
         <div className="card" style={{ marginTop: 20 }}>
+          {flights.length > 0 && (<>
           <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 20, color: "#94a3b8", letterSpacing: "0.04em" }}>
             FISCAL SUMMARY {fiscalYear.year}
           </h3>
@@ -209,6 +211,8 @@ export default function DashboardTab({
               ))}
             </div>
           </div>
+
+          </>)}
 
           <div>
             <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10, fontWeight: 600, letterSpacing: "0.04em" }}>TAX RESIDENCE — {threshold}-DAY THRESHOLD</div>

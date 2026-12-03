@@ -2,7 +2,8 @@
 // the Drive ops + orchestration (added below) are fetch/idb-mocked in tests.
 
 import { ensureAccessToken } from './cloudAuth';
-import { getOFPBytes, getBoardingPassesForDate, saveArchiveYear, saveOFP, saveBoardingPass } from '@flightsync/core/idb';
+import { getOFPBytes, getBoardingPassesForDate, getArchiveYear, getAllOFPFlightIds, getAllBoardingPassInfo, saveOFP, saveBoardingPass } from '@flightsync/core/idb';
+import { mergeYearData, saveYearToArchive, flightRowKey } from './archiveStore';
 import { MAX_BACKUP_BYTES, isValidOfpBlob, isValidBoardingPassBlob, blobMime } from './driveBackup';
 import { isValidFlight, isValidResidenceDay } from './importValidation';
 
@@ -167,10 +168,44 @@ async function remoteYearHash(yearFolderId) {
 // matches the local content, nothing is uploaded. Otherwise assets are uploaded
 // first, then year.json content, then the hash is stamped LAST (so a partial
 // upload never leaves a matching hash on stale content).
+// The year.json already on Drive, or null when it is missing, too large,
+// malformed or fails its hash check (unvalidated remote data is never merged).
+// A search or download failure THROWS: backing up local-only rows over a Drive
+// copy we could not read would destroy another device's newer data.
+async function fetchValidRemoteYear(yearFolderId) {
+  const f = (await driveSearch(`name='year.json' and '${yearFolderId}' in parents and trashed=false`, 'files(id)'))[0];
+  if (!f) return null;
+  const bytes = await downloadFileBytes(f.id);
+  if (bytes.length > MAX_BACKUP_BYTES) return null;
+  let remote;
+  try { remote = JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
+  if (validateYearJson(remote) || contentHash(remote) !== remote.contentHash) return null;
+  return remote;
+}
+
+// Another device may have backed up the same year: merge its rows into the
+// local archive (newest edit wins), and return the merged record to upload.
+async function mergeRemoteIntoLocal(record, yearFolderId) {
+  const remote = await fetchValidRemoteYear(yearFolderId);
+  if (!remote) return record;
+  const merged = mergeYearData(
+    { flights: remote.flights.filter(isValidFlight), residence: remote.residence.filter(isValidResidenceDay) },
+    record,
+  );
+  const ofpFlightIds = [...new Set([...(remote.manifest?.ofpFlightIds || []), ...(record.manifest?.ofpFlightIds || []), ...await getAllOFPFlightIds()])];
+  const bpDates = [...new Set([...(remote.manifest?.bpDates || []), ...(record.manifest?.bpDates || []), ...(await getAllBoardingPassInfo()).map((b) => b.date)])];
+  await saveYearToArchive(record.year, { ...merged, ofpFlightIds, bpDates });
+  return (await getArchiveYear(record.year)) || { ...record, ...merged };
+}
+
 export async function backupYearToDrive(record) {
-  const hash = contentHash(record);
   const rootId = await ensureFolder(ROOT_FOLDER_NAME, null);
   const yearId = await ensureFolder(record.year, rootId);
+  if ((await remoteYearHash(yearId)) === contentHash(record)) {
+    return { status: 'skipped', year: record.year };
+  }
+  record = await mergeRemoteIntoLocal(record, yearId);
+  const hash = contentHash(record);
   if ((await remoteYearHash(yearId)) === hash) {
     return { status: 'skipped', year: record.year };
   }
@@ -253,14 +288,14 @@ export async function downloadYear({ year, folderId }) {
   let skipped = (allFlights.length - flights.length) + ((record.residence || []).length - residence.length);
   const manifest = record.manifest || { ofpFlightIds: [], bpDates: [] };
 
-  // 1) the archive year record (Drive is source of truth → overwrite)
-  await saveArchiveYear({
-    year: record.year,
-    flights,
-    residence,
-    manifest,
-    archivedAt: record.archivedAt || null,
-  });
+  // 1) the archive year record: merged into what is on this device, newest
+  // edit wins (a restore never replaces a newer local correction).
+  const localOfpIds = await getAllOFPFlightIds();
+  const ofpFlightIds = [...(manifest.ofpFlightIds || []), ...localOfpIds];
+  const bpDates = [...(manifest.bpDates || []), ...(await getAllBoardingPassInfo()).map((b) => b.date)];
+  await saveYearToArchive(record.year, { flights, residence, ofpFlightIds, bpDates });
+  const mergedFlights = (await getArchiveYear(record.year))?.flights || flights;
+  const remappedOfpIds = [];
 
   // 2) OFPs (upsert by flightId)
   let ofps = 0;
@@ -271,8 +306,19 @@ export async function downloadYear({ year, folderId }) {
     const bytes = await downloadFileBytes(fid);
     if (!isValidOfpBlob(bytes)) { skipped++; continue; } // not a PDF, or too large
     const flight = flights.find((f) => f.id === flightId) || {};
-    await saveOFP(flightId, { date: flight.date, flightNumber: flight.flightNumber, fileName: ofpFileName(flightId), data: bytes, pageCount: null });
+    // The merged row keeps the local id: file the OFP under that id, unless
+    // the device already has an OFP for it (the local one stays).
+    const mergedRow = flight.id ? mergedFlights.find((m) => flightRowKey(m) === flightRowKey(flight)) : null;
+    const targetId = mergedRow?.id ?? flightId;
+    if (targetId !== flightId) {
+      if (localOfpIds.has(targetId)) continue;
+      remappedOfpIds.push(targetId);
+    }
+    await saveOFP(targetId, { date: flight.date, flightNumber: flight.flightNumber, fileName: ofpFileName(targetId), data: bytes, pageCount: null });
     ofps++;
+  }
+  if (remappedOfpIds.length) {
+    await saveYearToArchive(record.year, { flights: [], residence: [], ofpFlightIds: [...ofpFlightIds, ...remappedOfpIds], bpDates });
   }
 
   // 3) boarding passes (add unless an identical fileName already exists for the date)

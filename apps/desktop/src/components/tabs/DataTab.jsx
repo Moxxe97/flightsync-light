@@ -3,6 +3,10 @@ import PdfImportCard from '../PdfImportCard';
 
 export default function DataTab({
   flights,
+  // Every live flight, not only the viewed year's: until March 1 last year's
+  // rows are still live, and a pay summary or flight plan dropped in either
+  // year's view must match them (paid block, missing list, OFP id).
+  allFlights = flights,
   residence,
   ofpFlightIds,
   setOfpModalFlightId,
@@ -15,17 +19,33 @@ export default function DataTab({
   readOnly = false,
   onRescoreOfps,
   rescoreBusy = null,
+  exportToCSV,
+  handleExportICS,
 }) {
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
       {!readOnly && (
-        <PdfImportCard onImport={handlePdfImport} onPaidBlocks={handlePaidBlocks} notify={notify} storedFlights={flights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
+        <PdfImportCard onImport={handlePdfImport} onPaidBlocks={handlePaidBlocks} notify={notify} storedFlights={allFlights} archiveYears={archiveYears} deviceId={deviceId} style={{ marginBottom: 20 }} />
       )}
       <div className="card">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, color: "#94a3b8", letterSpacing: "0.04em" }}>
             FLIGHTS LOGGED ({flights.length})
           </h3>
+          {readOnly && (exportToCSV || handleExportICS) && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {exportToCSV && (
+                <button className="btn btn-secondary" style={{ fontSize: 12, padding: "6px 12px" }} onClick={exportToCSV} disabled={flights.length === 0}>
+                  <Icons.Download /> Export CSV
+                </button>
+              )}
+              {handleExportICS && (
+                <button className="btn btn-secondary" style={{ fontSize: 12, padding: "6px 12px" }} onClick={handleExportICS} disabled={flights.length === 0}>
+                  <Icons.Download /> Export .ics
+                </button>
+              )}
+            </div>
+          )}
           {!readOnly && onRescoreOfps && ofpFlightIds.size > 0 && (
             <button
               onClick={onRescoreOfps}

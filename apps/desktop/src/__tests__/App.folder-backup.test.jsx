@@ -80,6 +80,8 @@ vi.mock('@flightsync/core/idb', () => ({
   getAllOFPFlightIds: async () => [],
   getAllBoardingPassInfo: async () => [],
   getAllArchiveYears: async () => [],
+  getArchiveYear: async () => null,
+  saveArchiveYear: async () => {},
 }));
 vi.mock('../utils/icsExport', () => ({
   exportICS: vi.fn(),
@@ -127,7 +129,7 @@ async function renderApp() {
 }
 
 // Import a JSON backup through the real hidden file input → preview modal →
-// "Replace all" to trigger a real setFlights (which is what the scheduler watches).
+// "Restore (keep newer)" to trigger a real setFlights (which is what the scheduler watches).
 async function importBackup(text) {
   const input = document.querySelector('input[type="file"]');
   expect(input).not.toBeNull();
@@ -138,7 +140,7 @@ async function importBackup(text) {
     await Promise.resolve();
     await Promise.resolve();
   });
-  const replaceBtn = await screen.findByText('Replace all');
+  const replaceBtn = await screen.findByText('Restore (keep newer)');
   await act(async () => {
     fireEvent.click(replaceBtn);
     await Promise.resolve();

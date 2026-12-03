@@ -190,7 +190,7 @@ describe('importing a JSON backup file', () => {
     });
     expect(await screen.findByText(/1 archived year/)).toBeTruthy();
     expect(screen.getByText(/AC0051/)).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByText('Replace all')); });
+    await act(async () => { fireEvent.click(screen.getByText('Restore (keep newer)')); });
     await waitFor(() => expect(saveArchiveYearMock).toHaveBeenCalledWith(expect.objectContaining({ year: LAST_YEAR })));
   });
 });
@@ -215,5 +215,27 @@ describe('merging an import keeps one row per flight', () => {
     await flush();
     const stored = JSON.parse(window.localStorage.getItem('ac-flights-data'));
     expect(stored.map((f) => f.id)).toEqual(['f-short']);
+  });
+});
+
+// Under newest-wins, a legacy row stamped with "now" by a manual backup would
+// outrank a real correction made earlier on another device at the next
+// restore. The manual "Back up" leaves a missing _lastModified missing.
+describe('manual "Back up"', () => {
+  it('never stamps an untimestamped row with the current time', async () => {
+    const legacyDay = { date: `${YEAR}-03-11`, location: 'canada' };
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([liveFlight]));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify([legacyDay]));
+    await renderApp();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^back up$/i })); });
+    await waitFor(() => expect(runBackupMock).toHaveBeenCalled());
+    const flights = JSON.parse(window.localStorage.getItem('ac-flights-data'));
+    const days = JSON.parse(window.localStorage.getItem('ac-residence-data'));
+    expect(flights).toHaveLength(1);
+    expect(flights[0]).not.toHaveProperty('_lastModified');
+    expect(flights[0]._deviceId).toMatch(/^DEV-/);
+    expect(days[0]).not.toHaveProperty('_lastModified');
+    const sent = runBackupMock.mock.calls[0][0];
+    expect(sent.flights.every((f) => !('_lastModified' in f))).toBe(true);
   });
 });
