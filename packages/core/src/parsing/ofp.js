@@ -118,6 +118,13 @@ export function parseWaypointsFromOFP(text) {
     }
   }
 
+  // The destination is the last fix: no leg leaves it. The number printed after
+  // its longitude is the tropopause height (380 at VIDP, 515-570 at GRU/PUJ),
+  // not a distance — counting it added 300-570 nm of phantom route to every
+  // flight and under-counted the Canadian share (review 2026-12-03, 55 real
+  // flight plans: 8.6 h missing over 459 block h).
+  if (waypoints.length) waypoints[waypoints.length - 1].dist = 0;
+
   // Self-heal mis-captured segment distances. The DIS column is parsed as the
   // first integer after the longitude; if pdfjs emits FL/temp/wind before it,
   // that integer is wrong and silently inflates the Canadian distance. Adjacent
@@ -125,8 +132,15 @@ export function parseWaypointsFromOFP(text) {
   // distance between consecutive fixes — replace any dist that falls outside a
   // generous band around it (heal at the source so both the per-leg scoring and
   // the waypoint-sum denominator use the corrected value).
+  // Skipped when the plan's own total confirms the printed legs: the planning
+  // summary's "DIS" is the sum of the flight log's legs, and a real arrival leg
+  // flown along its procedure is longer than the straight line (T O D -> VIDP:
+  // 143 nm printed, 97 nm direct) — the heal would shorten it.
+  const planned = Number((T.match(/\bDIS\s+(\d{4,5})\b/) || [])[1] || 0);
+  const printed = waypoints.reduce((s, w) => s + w.dist, 0);
+  const confirmed = planned > 0 && Math.abs(printed - planned) <= Math.max(2, planned * 0.002);
   let distCorrected = 0;
-  for (let i = 0; i + 1 < waypoints.length; i++) {
+  for (let i = 0; !confirmed && i + 1 < waypoints.length; i++) {
     const gc = haversineDistance(
       waypoints[i].lat, waypoints[i].lon, waypoints[i + 1].lat, waypoints[i + 1].lon,
     );
