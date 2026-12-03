@@ -1,5 +1,5 @@
 export { reconcile, keyFor as flightKey } from './reconcile.js';
-export { applyPaidBlock, paidBlockUpdates } from './paid-block.js';
+export { applyPaidBlock, paidBlockUpdates, rescaleTo } from './paid-block.js';
 export { setPdfTextAdapter, pdfToText, _resetPdfTextAdapter } from './pdf-text.js';
 export { parseOfp, processPdfFile } from './ofp.js';
 export { rescoreFlight } from './rescore.js';

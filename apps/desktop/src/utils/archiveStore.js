@@ -1,6 +1,7 @@
 // Per-year archive storage. Pure helpers here are unit-tested; the idb-backed
 // ops (added below) wrap the flight-sync-archive repo.
 
+import { flightKey, rescaleTo } from '@flightsync/core/parsing';
 import { getArchiveYear, saveArchiveYear, getAllArchiveYears } from '@flightsync/core/idb';
 
 export const ARCHIVE_SCHEMA = 1;
@@ -33,25 +34,60 @@ export function buildManifest({ year, flights = [], residence = [], ofpFlightIds
   };
 }
 
-function dedupeBy(arr, keyFn) {
-  const seen = new Set();
+// Edit time in epoch ms. Light stores ISO strings; the full app also stores
+// epoch milliseconds. Missing or unparseable counts as 0 (oldest).
+export function lastModifiedMs(row) {
+  const v = row?._lastModified;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'string') {
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? 0 : t;
+  }
+  return 0;
+}
+
+// Flight identity: date + normalised flight number (AC50 = AC0050); a row
+// without either is identified by its id so hand-entered flights never merge.
+export function flightRowKey(f) {
+  return f.date && f.flightNumber ? flightKey(f) : 'id:' + f.id;
+}
+
+// One row per key. On a collision the newer _lastModified wins (a tie keeps the
+// earlier row) and the result keeps the earlier row's id. A paid block from a
+// pay summary survives: if the loser has blockSource 'summary' and the winner
+// doesn't, the winner takes its totalTime and a rescaled canadianTime.
+// A row whose key is null/undefined is never merged.
+export function mergeRows(existingRows, incomingRows, keyFn) {
   const out = [];
-  for (const x of arr) {
-    const k = keyFn(x);
-    if (k == null) { out.push(x); continue; }
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(x);
+  const index = new Map();
+  for (const row of [...(existingRows || []), ...(incomingRows || [])]) {
+    const k = keyFn(row);
+    if (k == null) { out.push(row); continue; }
+    if (!index.has(k)) { index.set(k, out.length); out.push(row); continue; }
+    const i = index.get(k);
+    const a = out[i];
+    const [winner, loser] = lastModifiedMs(row) > lastModifiedMs(a) ? [row, a] : [a, row];
+    let merged = { ...winner, id: a.id };
+    if (loser.blockSource === 'summary' && winner.blockSource !== 'summary' && loser.totalTime > 0) {
+      merged = {
+        ...merged,
+        totalTime: loser.totalTime,
+        canadianTime: rescaleTo(winner, loser.totalTime),
+        blockSource: 'summary',
+        scheduledBlock: winner.totalTime > 0 ? winner.totalTime : loser.scheduledBlock,
+      };
+    }
+    out[i] = merged;
   }
   return out;
 }
 
-// Merge an incoming year's data into an existing archive record. Existing entries
-// win on conflict (flights keyed by id, residence by date) — matches the legacy
-// localStorage merge behaviour.
+// Merge an incoming year's data into an existing archive record: one row per
+// flight (flightRowKey) and per residence day, the most recently edited copy
+// wins, and a tie or an untimestamped copy keeps the stored one.
 export function mergeYearData(existing, incoming) {
-  const flights = dedupeBy([...(existing?.flights || []), ...(incoming.flights || [])], (f) => f.id);
-  const residence = dedupeBy([...(existing?.residence || []), ...(incoming.residence || [])], (r) => r.date);
+  const flights = mergeRows(existing?.flights, incoming?.flights, flightRowKey);
+  const residence = mergeRows(existing?.residence, incoming?.residence, (r) => r.date);
   return { flights, residence };
 }
 
@@ -108,7 +144,8 @@ export async function migrateLocalStorageArchives({ ofpFlightIds = [], bpDates =
 // Merge archived years restored from a backup into the store and rebuild their
 // manifests (ofpFlightIds/bpDates: app-wide lists, read AFTER the PDFs were
 // restored so the manifests list them). Additive on purpose, like every archive
-// write: existing entries win and a restore never deletes an archived year.
+// write: the newest edit per flight/day wins (ties keep the stored copy) and a
+// restore never deletes an archived year.
 export async function restoreArchiveYears(archives, { ofpFlightIds = [], bpDates = [] } = {}) {
   let years = 0;
   for (const a of archives || []) {
@@ -121,7 +158,7 @@ export async function restoreArchiveYears(archives, { ofpFlightIds = [], bpDates
 
 // Replace archived flight rows by id — the pay summary's paid block for flights
 // the January auto-archive already filed away (owner's decision 2026-12-02).
-// Unlike saveYearToArchive (additive, existing entries win), matching rows are
+// Unlike saveYearToArchive (additive, newest edit wins), matching rows are
 // overwritten; nothing is added or removed, so manifests stay valid.
 export async function updateArchivedFlights(rows) {
   const byId = new Map((rows || []).map((r) => [r.id, r]));
