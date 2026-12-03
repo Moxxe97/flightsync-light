@@ -55,7 +55,20 @@ vi.mock('../components/tabs/DataTab', () => ({
 vi.mock('../components/tabs/CalendarTab', () => ({
   default: ({ setDayPanelDate }) => <button data-testid="tab-calendar" onClick={() => setDayPanelDate('2026-12-15')}>pick day</button>,
 }));
-vi.mock('../components/tabs/BackupTab', () => ({ default: () => <div data-testid="tab-backup" /> }));
+const backupTabProps = vi.hoisted(() => ({ current: null }));
+vi.mock('../components/tabs/BackupTab', () => ({
+  default: (props) => { backupTabProps.current = props; return <div data-testid="tab-backup" />; },
+}));
+const driveBackupMocks = vi.hoisted(() => ({ backupText: '' }));
+vi.mock('../utils/driveBackup', async () => {
+  const actual = await vi.importActual('../utils/driveBackup');
+  return {
+    ...actual,
+    listBackups: async () => [{ fileId: 'BK', deviceId: 'D', platform: 'desktop', flights: 1, days: 0, archivedFlights: 0, exportedAt: '2026-12-20T00:00:00.000Z', legacy: false }],
+    downloadBackup: async () => driveBackupMocks.backupText,
+    restoreBlobs: async () => ({ ofps: 0, boardingPasses: 0, skipped: 0 }),
+  };
+});
 vi.mock('../components/tabs/ArchiveTab', () => ({ default: () => <div data-testid="tab-archive" /> }));
 vi.mock('../components/tabs/HistoryTab', () => ({ default: () => <div data-testid="tab-history" /> }));
 
@@ -266,5 +279,64 @@ describe('late imports join the archived flight', () => {
     await flush();
     expect(JSON.parse(window.localStorage.getItem('ac-flights-data'))).toEqual([]);
     expect(JSON.parse(window.localStorage.getItem('ac-residence-data'))).toEqual([]);
+  });
+});
+
+describe('restores never lose newer data', () => {
+  const f26 = { id: 'f26', date: '2026-12-28', flightNumber: 'AC0870', departure: 'YUL', arrival: 'YYZ', totalTime: 9, canadianTime: 3, _lastModified: '2026-12-29T00:00:00.000Z' };
+  const f27 = { id: 'f27', date: '2027-01-03', flightNumber: 'AC0100', departure: 'YUL', arrival: 'YYZ', totalTime: 2, canadianTime: 2, _lastModified: '2027-01-04T00:00:00.000Z' };
+  const d27 = { date: '2027-01-02', location: 'canada', _lastModified: '2027-01-02T10:00:00.000Z' };
+
+  const snapshot = (flights, residence) => JSON.stringify({ schemaVersion: 1, exportedAt: '2026-12-31T00:00:00.000Z', flights, residence, settings: {} });
+  async function restoreDrive(text) {
+    driveBackupMocks.backupText = text;
+    fireEvent.click(screen.getByRole('button', { name: /^backup/i }));
+    await flush();
+    await act(async () => { await backupTabProps.current.onRestoreRequest(); });
+    await act(async () => { fireEvent.click(await screen.findByText('Restore')); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    await flush();
+  }
+  const liveFlights = () => JSON.parse(window.localStorage.getItem('ac-flights-data'));
+  const liveDays = () => JSON.parse(window.localStorage.getItem('ac-residence-data'));
+
+  it('restoring a December backup in January keeps what was added since', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26, f27]));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify([d27]));
+    await renderApp();
+    await restoreDrive(snapshot([f26], [{ date: '2026-12-30', location: 'canada' }]));
+    expect(liveFlights().map((f) => f.id).sort()).toEqual(['f26', 'f27']);
+    expect(liveDays().map((r) => r.date).sort()).toEqual(['2026-12-30', '2027-01-02']);
+  });
+
+  it('restore keeps a newer local correction and brings back a deleted flight', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    const corrected = { ...f26, totalTime: 9.5, _lastModified: '2027-01-04T00:00:00.000Z' };
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([corrected]));
+    await renderApp();
+    await restoreDrive(snapshot([f26, f27], []));
+    const rows = liveFlights();
+    expect(rows.find((f) => f.id === 'f26').totalTime).toBe(9.5);
+    expect(rows.find((f) => f.id === 'f27')).toBeTruthy();
+  });
+
+  it('JSON "replace" import keeps entries newer on this device', async () => {
+    vi.setSystemTime(new Date(2027, 0, 5, 12));
+    window.localStorage.setItem('ac-flights-data', JSON.stringify([f26, f27]));
+    window.localStorage.setItem('ac-residence-data', JSON.stringify([d27]));
+    await renderApp();
+    const text = JSON.stringify({ version: '2.0.0', exportDate: '2026-12-31T00:00:00.000Z', deviceId: 'DEV', data: { flights: [{ ...f26, totalTime: 1, _lastModified: '2026-01-01T00:00:00.000Z' }], residence: [] } });
+    const input = document.querySelector('input[type="file"]');
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File([text], 'backup.json', { type: 'application/json' })] } });
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(screen.getByText(/newer on this device are kept/i)).toBeTruthy();
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Replace all/ })); });
+    await flush();
+    expect(liveFlights().map((f) => f.id).sort()).toEqual(['f26', 'f27']);
+    expect(liveFlights().find((f) => f.id === 'f26').totalTime).toBe(9);
+    expect(liveDays().map((r) => r.date)).toEqual(['2027-01-02']);
   });
 });

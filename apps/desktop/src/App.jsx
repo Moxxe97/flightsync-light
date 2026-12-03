@@ -20,7 +20,7 @@ import BoardingPassModal from './components/BoardingPassModal';
 const OFPModal = lazy(() => import('./components/OFPModal'));
 import DayPanel from './components/DayPanel';
 import { getAllOFPFlightIds, getAllBoardingPassInfo, getArchiveYear, getOFP } from '@flightsync/core/idb';
-import { listArchiveYears, flightRowKey, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
+import { listArchiveYears, flightRowKey, mergeRows, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
 import { backupYearToDrive, backupAllYears, restoreAllFromDrive } from './utils/driveArchive';
 import { parseBackupJson, sanitizeStoredRows, isValidFlight } from './utils/importValidation';
 import { wipeLocalData } from './utils/wipeDevice';
@@ -511,24 +511,33 @@ export default function FlightSyncSystem() {
     const archives = incoming.archives || [];
     // A backup made before 0.1.4 can carry raw ICAO codes — normalize on the
     // way in so a restore never reinstates un-normalized rows for the session.
-    const nextFlights = normalizeFlightAirports(
+    const restoredFlights = normalizeFlightAirports(
       Array.isArray(incoming.flights) ? incoming.flights : []
     ).flights;
-    const nextResidence = Array.isArray(incoming.residence) ? incoming.residence : [];
+    const restoredResidence = Array.isArray(incoming.residence) ? incoming.residence : [];
     const nextSettings = (incoming.settings && typeof incoming.settings === 'object')
       ? { ...settings, ...incoming.settings }
       : null;
 
+    // What is on this device right now; the restore is merged into it (one row
+    // per flight/day, newest edit wins, a tie goes to the backup) so entries
+    // added since the backup survive.
+    let liveFlights = flights;
+    let liveResidence = residence;
     try {
       const safeParse = (raw) => { try { return raw ? JSON.parse(raw) : []; } catch { return []; } };
       const currentFlights = await storage.get(STORAGE_KEYS.FLIGHTS);
       const currentResidence = await storage.get(STORAGE_KEYS.RESIDENCE);
+      liveFlights = safeParse(currentFlights?.value);
+      liveResidence = safeParse(currentResidence?.value);
       await storage.set(STORAGE_KEYS.RESTORE_UNDO, JSON.stringify({
         savedAt: now(),
-        flights: safeParse(currentFlights?.value),
-        residence: safeParse(currentResidence?.value),
+        flights: liveFlights,
+        residence: liveResidence,
       }));
     } catch { /* undo snapshot is best-effort; never blocks the restore itself */ }
+    const nextFlights = mergeRows(liveFlights, restoredFlights, flightRowKey, { tie: 'incoming' });
+    const nextResidence = mergeRows(liveResidence, restoredResidence, (r) => r.date, { tie: 'incoming' });
 
     try {
       await persistRestoreData(storage, STORAGE_KEYS, {
@@ -573,7 +582,7 @@ export default function FlightSyncSystem() {
     // Rows the parser left out stay on screen until dismissed (the backup on
     // Drive itself is unchanged).
     if (preview.skipped.length) setRestoreReport(preview.skipped);
-  }, [settings, notify, refreshOFPIds, refreshBoardingPassDates, restoreArchives]);
+  }, [settings, flights, residence, notify, refreshOFPIds, refreshBoardingPassDates, restoreArchives]);
 
   // Proactive restore offer (new-Mac scenario): signed in with an empty local
   // store + a backup found on the account → offer to restore once per session.
@@ -958,8 +967,10 @@ export default function FlightSyncSystem() {
 
     let finalFlights, finalResidence;
     if (strategy === "replace") {
-      finalFlights = incomingFlights;
-      finalResidence = incoming.residence || [];
+      // Not a wipe: one row per flight/day, the newest edit wins, so entries
+      // newer on this device survive (a tie goes to the file).
+      finalFlights = mergeRows(flights, incomingFlights, flightRowKey, { tie: 'incoming' });
+      finalResidence = mergeRows(residence, incoming.residence || [], (r) => r.date, { tie: 'incoming' });
     } else {
       // Same flight key as the reconcile and the OFP merge: "AC50" = "AC0050".
       // Archived rows count too: a closed year can't be edited, so a second
@@ -1401,7 +1412,7 @@ export default function FlightSyncSystem() {
                 </button>
               </div>
               <p style={{ fontSize: 11, color: "#475569", marginTop: 12 }}>
-                Merge = adds new flights without touching existing ones. Replace = overwrites this device's flights and days. Archived years are always added, never replaced.
+                Merge = adds new flights without touching existing ones. Replace = restores the file's flights and days, but entries newer on this device are kept. Archived years are always added, never replaced.
               </p>
             </div>
           </div>
@@ -1656,7 +1667,7 @@ export default function FlightSyncSystem() {
         message={restoreOffer && (
           <>
             <div style={{ marginBottom: 12 }}>
-              Restoring will REPLACE this device&apos;s flights and residence days with the chosen backup; archived years in it are added, never replaced. A snapshot of the current data is kept locally before the overwrite, but there is no one-click undo button yet.
+              Restoring will MERGE the chosen backup into this device&apos;s flights and residence days (the newest edit of each wins, entries newer on this device are kept); archived years in it are added, never replaced. A snapshot of the current data is kept locally before the restore, but there is no one-click undo button yet.
             </div>
             {/* One backup per device: pick which one to bring back (newest first). */}
             <div role="radiogroup" aria-label="Backups on Google Drive" style={{ display: 'grid', gap: 8, textAlign: 'left' }}>

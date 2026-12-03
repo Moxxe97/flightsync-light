@@ -57,7 +57,9 @@ export function flightRowKey(f) {
 // pay summary survives: if the loser has blockSource 'summary' and the winner
 // doesn't, the winner takes its totalTime and a rescaled canadianTime.
 // A row whose key is null/undefined is never merged.
-export function mergeRows(existingRows, incomingRows, keyFn) {
+// { tie: 'incoming' } (a restore) lets the incoming copy win a tie, but never
+// an older one; the default keeps the stored copy.
+export function mergeRows(existingRows, incomingRows, keyFn, { tie = 'existing' } = {}) {
   const out = [];
   const index = new Map();
   for (const row of [...(existingRows || []), ...(incomingRows || [])]) {
@@ -66,7 +68,10 @@ export function mergeRows(existingRows, incomingRows, keyFn) {
     if (!index.has(k)) { index.set(k, out.length); out.push(row); continue; }
     const i = index.get(k);
     const a = out[i];
-    const [winner, loser] = lastModifiedMs(row) > lastModifiedMs(a) ? [row, a] : [a, row];
+    const rowMs = lastModifiedMs(row);
+    const aMs = lastModifiedMs(a);
+    const incomingWins = tie === 'incoming' ? rowMs >= aMs : rowMs > aMs;
+    const [winner, loser] = incomingWins ? [row, a] : [a, row];
     let merged = { ...winner, id: a.id };
     if (loser.blockSource === 'summary' && winner.blockSource !== 'summary' && loser.totalTime > 0) {
       merged = {

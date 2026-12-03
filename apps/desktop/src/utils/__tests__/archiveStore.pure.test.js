@@ -92,6 +92,15 @@ describe('mergeRows', () => {
   it('keeps rows with no key apart', () => {
     expect(mergeRows([{ id: 1 }], [{ id: 2 }], byDate)).toHaveLength(2);
   });
+  it("{ tie: 'incoming' } lets the incoming copy win a tie, never an older one", () => {
+    const a = [{ id: 1, date: 'd', v: 'a', _lastModified: '2027-01-01T00:00:00Z' }];
+    const tied = mergeRows(a, [{ id: 2, date: 'd', v: 'b', _lastModified: '2027-01-01T00:00:00Z' }], byDate, { tie: 'incoming' });
+    expect(tied).toEqual([{ id: 1, date: 'd', v: 'b', _lastModified: '2027-01-01T00:00:00Z' }]);
+    const untimestamped = mergeRows([{ id: 1, date: 'd', v: 'a' }], [{ id: 2, date: 'd', v: 'b' }], byDate, { tie: 'incoming' });
+    expect(untimestamped[0].v).toBe('b');
+    const older = mergeRows(a, [{ id: 2, date: 'd', v: 'b', _lastModified: '2026-01-01T00:00:00Z' }], byDate, { tie: 'incoming' });
+    expect(older[0].v).toBe('a');
+  });
 });
 
 describe('mergeYearData — one row per flight, newest wins', () => {
