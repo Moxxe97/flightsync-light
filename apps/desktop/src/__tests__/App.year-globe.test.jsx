@@ -67,7 +67,7 @@ describe('year globe intro', () => {
   it("opens on this year's flights and Skip goes to the app", async () => {
     window.localStorage.setItem('ac-flights-data', JSON.stringify([ac50]));
     await renderApp();
-    expect(screen.getByText('your year so far')).toBeTruthy();
+    expect(await screen.findByText('your year so far')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(screen.queryByText('your year so far')).toBeNull();
   });
@@ -88,7 +88,7 @@ describe('year globe intro', () => {
   it('the Data tab switch turns it off on this device', async () => {
     window.localStorage.setItem('ac-flights-data', JSON.stringify([ac50]));
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
     fireEvent.click(screen.getAllByText(/^Data$/)[0]);
     fireEvent.click(await screen.findByText('globe on'));
     expect(window.localStorage.getItem(INTRO_KEY)).toBe('off');

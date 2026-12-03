@@ -2,7 +2,7 @@
 // globe draws this year's flights in date order — the part over Canada in
 // amber — then shows the year's totals and opens the app 3 s later. "Skip",
 // "Open FlightSync" and Escape open it at once; the globe can be dragged.
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { geoOrthographic, geoPath, geoGraticule10, geoDistance } from 'd3-geo';
 import { feature } from 'topojson-client';
 import world from 'world-atlas/countries-110m.json';
@@ -23,20 +23,24 @@ const prefersReducedMotion = () => typeof window !== 'undefined' && !!window.mat
 const canDraw = () => typeof navigator !== 'undefined' && !/jsdom/i.test(navigator.userAgent || '');
 const flightLabel = (fn) => (fn || '').replace(/^AC0*/, 'AC ');
 
-// Any render error in the intro opens the app instead of an error screen.
-export class IntroBoundary extends Component {
-  constructor(props) { super(props); this.state = { failed: false }; }
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(err) {
-    console.warn('[year globe] intro skipped:', err);
-    this.props.onError?.();
+// Consecutive points sharing the over-Canada flag become one line to stroke.
+function colourRuns(pts, upTo) {
+  const out = []; let cur = null;
+  for (let i = 0; i < upTo; i++) {
+    const p = pts[i];
+    if (!cur || cur.c !== p[2]) {
+      const prev = cur ? cur.pts[cur.pts.length - 1] : null;
+      cur = { c: p[2], pts: prev ? [prev] : [] };
+      out.push(cur);
+    }
+    cur.pts.push([p[0], p[1]]);
   }
-  render() { return this.state.failed ? null : this.props.children; }
+  return out;
 }
 
 export default function YearGlobe({ flights, today, tracks, onDone }) {
   const list = useMemo(() => yearFlights(flights, today), [flights, today]);
-  const totals = useMemo(() => yearTotals(list), [list]);
+  const totals = useMemo(() => yearTotals(flights, today), [flights, today]);
   const routes = useMemo(() => {
     const out = {};
     for (const f of list) if (!out[f.route]) out[f.route] = routePoints(f.route, tracks);
@@ -55,11 +59,16 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
   // before the ticker and the globe read it).
   useEffect(() => { t0.current = Date.now(); }, []);
 
+  // App re-renders must not restart the 3 s timer: onDone is read through a ref.
+  const onDoneRef = useRef(onDone);
+  useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
   const finish = useCallback(() => {
     if (finished.current) return;
     finished.current = true;
-    onDone?.();
-  }, [onDone]);
+    onDoneRef.current?.();
+  }, []);
+  const skipRef = useRef(null);
+  useEffect(() => { skipRef.current?.focus({ preventScroll: true }); }, []);
 
   // Ticker: which flight is drawing, then the totals.
   useEffect(() => {
@@ -108,19 +117,10 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
     resize();
     window.addEventListener('resize', resize);
 
-    const runs = (pts, upTo) => {
-      const out = []; let cur = null;
-      for (let i = 0; i < upTo; i++) {
-        const p = pts[i];
-        if (!cur || cur.c !== p[2]) {
-          const prev = cur ? cur.pts[cur.pts.length - 1] : null;
-          cur = { c: p[2], pts: prev ? [prev] : [] };
-          out.push(cur);
-        }
-        cur.pts.push([p[0], p[1]]);
-      }
-      return out;
-    };
+    // Each route's over-Canada / elsewhere runs, built once; only a flight
+    // still drawing in rebuilds its partial runs.
+    const fullRuns = {};
+    for (const [route, pts] of Object.entries(routes)) fullRuns[route] = colourRuns(pts, pts.length);
 
     const draw = () => {
       // A drawing error must never hold the app: stop the globe, keep the timeline.
@@ -154,7 +154,7 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
           if (!pts || pts.length < 2) return;
           const p = Math.min(1, local / DRAW);
           const upTo = Math.max(2, Math.ceil(ease(p) * pts.length));
-          for (const run of runs(pts, upTo)) {
+          for (const run of (p >= 1 ? fullRuns[f.route] : colourRuns(pts, upTo))) {
             ctx.beginPath(); path({ type: 'LineString', coordinates: run.pts });
             ctx.strokeStyle = run.c ? 'rgba(245,158,11,0.55)' : 'rgba(124,196,245,0.32)';
             ctx.lineWidth = run.c ? 1.8 : 1.2; ctx.stroke();
@@ -216,10 +216,10 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
 
   const current = shown > 0 ? list[shown - 1] : null;
   const edge = (side) => `max(16px, env(safe-area-inset-${side}, 0px))`;
-  const button = { font: "500 13px/1 'DM Sans', system-ui, sans-serif", color: INK, background: '#0f1525', border: '1px solid #1e2a45', borderRadius: 999, padding: '10px 16px', cursor: 'pointer' };
+  const button = { font: "500 13px/1 'DM Sans', system-ui, sans-serif", color: INK, background: '#0f1525', border: '1px solid #1e2a45', borderRadius: 999, padding: '12px 18px', minHeight: 44, cursor: 'pointer' };
 
   return (
-    <div role="dialog" aria-label={`Your ${today.getFullYear()} flights`} style={{ position: 'fixed', inset: 0, zIndex: 100000, background: NIGHT, color: INK, fontFamily: "'DM Sans', system-ui, sans-serif", overflow: 'hidden' }}>
+    <div role="dialog" aria-modal="true" aria-label={`Your ${today.getFullYear()} flights`} style={{ position: 'fixed', inset: 0, zIndex: 100000, background: NIGHT, color: INK, fontFamily: "'DM Sans', system-ui, sans-serif", overflow: 'hidden' }}>
       <canvas ref={canvasRef} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'grab' }} />
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, paddingTop: 'calc(18px + env(safe-area-inset-top, 0px))', paddingLeft: edge('left'), paddingRight: edge('right'), pointerEvents: 'none' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -227,7 +227,7 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
           <strong style={{ fontSize: 'clamp(40px, 9vw, 72px)', fontWeight: 700, lineHeight: 0.95, letterSpacing: '-0.02em' }}>{today.getFullYear()}</strong>
           <span style={{ fontSize: 14, color: MUTED }}>your year so far</span>
         </div>
-        <button type="button" onClick={finish} style={{ ...button, pointerEvents: 'auto' }}>Skip</button>
+        <button ref={skipRef} type="button" onClick={finish} style={{ ...button, pointerEvents: 'auto' }}>Skip</button>
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center', paddingBottom: 'calc(22px + env(safe-area-inset-bottom, 0px))', paddingLeft: edge('left'), paddingRight: edge('right'), pointerEvents: 'none' }}>
         {!summary && current && (
@@ -250,7 +250,7 @@ export default function YearGlobe({ flights, today, tracks, onDone }) {
               <span><i style={{ display: 'inline-block', width: 18, height: 3, borderRadius: 2, background: AMBER, verticalAlign: 'middle', marginRight: 6 }} />over Canada</span>
               <span><i style={{ display: 'inline-block', width: 18, height: 3, borderRadius: 2, background: ROUTE, verticalAlign: 'middle', marginRight: 6 }} />elsewhere</span>
             </div>
-            <button type="button" onClick={finish} style={{ ...button, background: AMBER, borderColor: AMBER, color: '#1a1206', fontWeight: 700, padding: '12px 22px' }}>Open FlightSync</button>
+            <button type="button" onClick={finish} style={{ ...button, background: AMBER, borderColor: AMBER, color: '#1a1206', fontWeight: 700, padding: '14px 24px', minHeight: 48 }}>Open FlightSync</button>
           </div>
         )}
       </div>

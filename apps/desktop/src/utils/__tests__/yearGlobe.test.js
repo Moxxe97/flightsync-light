@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   yearFlights, yearTotals, densifyRoute, trackFromText, routePoints,
-  readTracks, saveTrack, introEnabled, setIntroEnabled, TRACKS_KEY, INTRO_KEY,
+  readTracks, saveTrack, introEnabled, setIntroEnabled, fillRouteTracks, TRACKS_KEY, INTRO_KEY,
 } from '../yearGlobe.js';
 
 // The year globe (owner's request 2026-12-03): when the app opens, a globe
@@ -39,13 +39,60 @@ describe('yearFlights', () => {
 });
 
 describe('yearTotals', () => {
-  it('counts flights, block hours and distinct airports', () => {
-    const list = yearFlights([
+  it("counts every flight of the year, like the Dashboard, even ones the globe can't draw", () => {
+    const totals = yearTotals([
       f('2026-02-25', 'AC0050', 'YUL', 'DEL', 13.67),
       f('2026-03-01', 'AC0051', 'DEL', 'YUL', 16.25),
       f('2026-07-14', 'AC0900', 'YUL', 'AMS', 6.75),
+      f('2026-08-02', 'AC0123', 'YUL', 'XYZ', 2),   // airport the globe can't place
+      f('2026-08-03', 'AC0124', 'YUL', 'YUL', 0.5), // air turn-back
+      f('2025-12-30', 'AC0051', 'DEL', 'YUL', 14),  // last year
+      { id: 'x', date: '2026-09-01', flightNumber: 'AC0999' }, // no route, no hours
     ], today);
-    expect(yearTotals(list)).toEqual({ flights: 3, hours: 37, airports: 3 });
+    expect(totals).toEqual({ flights: 6, hours: 39, airports: 4 });
+  });
+});
+
+describe('fillRouteTracks', () => {
+  const clean = readFileSync(resolve(__dirname, '../../../../../packages/core/__tests__/parsing/fixtures/ofp-yul-lhr-clean.txt'), 'utf8');
+  const lhr1 = f('2026-06-15', 'AC0871', 'YUL', 'LHR');
+  const lhr2 = f('2026-06-22', 'AC0871', 'YUL', 'LHR');
+  const pdf = (text) => ({ data: new TextEncoder().encode(text) });
+  const readText = async (bytes) => new TextDecoder().decode(bytes);
+  beforeEach(() => { localStorage.clear(); });
+
+  it('keeps the track of the first readable flight plan for each route', async () => {
+    const getRecord = vi.fn(async () => pdf(clean));
+    const saved = await fillRouteTracks({ flights: [lhr1, lhr2], ofpIds: new Set([lhr1.id, lhr2.id]), getRecord, readText });
+    expect(saved).toBe(1);
+    expect(getRecord).toHaveBeenCalledTimes(1);
+    expect(readTracks()['YUL-LHR']).toHaveLength(11);
+  });
+
+  it('tries the next flight on the route when a flight plan is not on this device', async () => {
+    const getRecord = vi.fn(async (id) => (id === lhr1.id ? null : pdf(clean)));
+    await fillRouteTracks({ flights: [lhr1, lhr2], ofpIds: new Set([lhr1.id, lhr2.id]), getRecord, readText });
+    expect(getRecord.mock.calls.map((c) => c[0])).toEqual([lhr1.id, lhr2.id]);
+    expect(readTracks()['YUL-LHR']).toHaveLength(11);
+  });
+
+  it('does not read again a flight plan whose track could not be read', async () => {
+    const getRecord = vi.fn(async () => pdf('no flight log here'));
+    await fillRouteTracks({ flights: [lhr1], ofpIds: new Set([lhr1.id]), getRecord, readText });
+    await fillRouteTracks({ flights: [lhr1], ofpIds: new Set([lhr1.id]), getRecord, readText });
+    expect(getRecord).toHaveBeenCalledTimes(1);
+    expect(readTracks()['YUL-LHR']).toBeUndefined();
+  });
+
+  it('skips routes that already have a track, flights without a stored plan, and stops when asked', async () => {
+    saveTrack('YUL-LHR', [[45.47, -73.74], [51.47, -0.45]]);
+    const del = f('2026-03-11', 'AC0050', 'YUL', 'DEL');
+    const getRecord = vi.fn(async () => pdf(clean));
+    await fillRouteTracks({ flights: [lhr1, del], ofpIds: new Set([lhr1.id]), getRecord, readText });
+    expect(getRecord).not.toHaveBeenCalled();
+    const stop = await fillRouteTracks({ flights: [del], ofpIds: new Set([del.id]), getRecord, readText, shouldStop: () => true });
+    expect(stop).toBe(0);
+    expect(getRecord).not.toHaveBeenCalled();
   });
 });
 

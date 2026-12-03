@@ -9,6 +9,7 @@ import { isInCanada } from '@flightsync/core/geo';
 import { parseWaypointsFromOFP } from '@flightsync/core/parsing';
 
 export const TRACKS_KEY = 'fsl-route-tracks';
+export const TRIED_KEY = 'fsl-route-tracks-tried';
 export const INTRO_KEY = 'fsl-intro-globe';
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -29,9 +30,14 @@ export function yearFlights(flights, today) {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function yearTotals(list) {
-  const airports = new Set(list.flatMap((f) => [f.dep, f.arr]));
-  return { flights: list.length, hours: Math.round(list.reduce((s, f) => s + f.hours, 0)), airports: airports.size };
+// The year's totals count every flight of the year, as the Dashboard does,
+// including ones the globe cannot draw (unknown airport, air turn-back).
+export function yearTotals(flights, today) {
+  const prefix = `${today.getFullYear()}-`;
+  const rows = (flights || []).filter((f) => typeof f?.date === 'string' && f.date.startsWith(prefix));
+  const airports = new Set(rows.flatMap((f) => [f.departure, f.arrival]).filter(Boolean).map((c) => toIata(c)));
+  const hours = rows.reduce((s, f) => s + (Number.isFinite(f.totalTime) ? f.totalTime : 0), 0);
+  return { flights: rows.length, hours: Math.round(hours), airports: airports.size };
 }
 
 function distanceNm([la1, lo1], [la2, lo2]) {
@@ -96,6 +102,54 @@ export function saveTrack(route, track) {
   const all = readTracks();
   all[route] = track;
   try { localStorage.setItem(TRACKS_KEY, JSON.stringify(all)); } catch { /* storage full or refused: the globe draws a direct line */ }
+}
+
+// Flight plans already read without a usable track: { route: [flightId, ...] }.
+function readTried() {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRIED_KEY) || '{}');
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+function markTried(route, flightId) {
+  const all = readTried();
+  all[route] = [...new Set([...(Array.isArray(all[route]) ? all[route] : []), flightId])];
+  try { localStorage.setItem(TRIED_KEY, JSON.stringify(all)); } catch { /* retried next launch */ }
+}
+
+// Keep one planned track per route on this device, read from a stored flight
+// plan: for each route without one, try its flights' plans in turn until one
+// gives a track. A plan not on this device is skipped (it may arrive later);
+// one without a readable flight log is remembered and never read again.
+// getRecord(flightId) → { data: bytes } | null; readText(bytes) → full text.
+export async function fillRouteTracks({ flights, ofpIds, getRecord, readText, shouldStop = () => false }) {
+  const have = readTracks();
+  const tried = readTried();
+  const candidates = new Map();
+  for (const f of flights || []) {
+    if (!ofpIds?.has(f.id) || !f.departure || !f.arrival) continue;
+    const route = `${toIata(f.departure)}-${toIata(f.arrival)}`;
+    if (have[route] || (tried[route] || []).includes(f.id)) continue;
+    if (!candidates.has(route)) candidates.set(route, []);
+    candidates.get(route).push(f.id);
+  }
+  let saved = 0;
+  for (const [route, ids] of candidates) {
+    for (const id of ids) {
+      if (shouldStop()) return saved;
+      let record = null, track = [];
+      try {
+        record = await getRecord(id);
+        if (record?.data) track = trackFromText(await readText(record.data));
+      } catch { track = []; }
+      if (track.length) { saveTrack(route, track); saved++; break; }
+      if (record?.data) markTried(route, id);
+    }
+  }
+  return saved;
 }
 
 export function introEnabled() {

@@ -12,15 +12,17 @@ import { mobileBackupRoot } from './utils/mobileBackupRoot';
 import { tallyResidence } from './utils/residence';
 import { selectDisplayData, yearList, adjacentYear, flightsIncludingArchived, adoptArchivedIds } from './utils/archiveView';
 import { firstOpenYear, isClosedYear } from './utils/yearWindow';
-import { yearFlights, readTracks, saveTrack, trackFromText, introEnabled, setIntroEnabled } from './utils/yearGlobe';
-import { toIata } from '@flightsync/core/data';
-import YearGlobe, { IntroBoundary } from './components/YearGlobe';
+import { yearFlights, readTracks, fillRouteTracks, introEnabled, setIntroEnabled } from './utils/yearGlobe';
+import { pdfToText } from '@flightsync/core/parsing';
+import IntroBoundary from './components/IntroBoundary';
 import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
 import ConfirmModal from './components/ConfirmModal';
 import BoardingPassModal from './components/BoardingPassModal';
 const OFPModal = lazy(() => import('./components/OFPModal'));
+// The year globe (map data, drawing code) loads only when the intro shows.
+const YearGlobe = lazy(() => import('./components/YearGlobe'));
 import DayPanel from './components/DayPanel';
 import { getAllOFPFlightIds, getAllBoardingPassInfo, getArchiveYear, getOFP } from '@flightsync/core/idb';
 import { listArchiveYears, flightRowKey, mergeRows, saveYearToArchive, migrateLocalStorageArchives, restoreArchiveYears, updateArchivedFlights } from './utils/archiveStore';
@@ -150,8 +152,10 @@ export default function FlightSyncSystem() {
   const [rescoreConfirm, setRescoreConfirm] = useState(false);
   const [rescoreBusy, setRescoreBusy] = useState(null); // null | { done, total }
   // Year globe intro: decided once, when the stored flights load (loadAllData).
-  // null until then, else { status: 'show' | 'off' | 'done', today, tracks }.
+  // null until then, else { status: 'show' | 'off' | 'done', today, tracks,
+  // flights } — flights is that load's snapshot, so later syncs don't restart it.
   const [intro, setIntro] = useState(null);
+  const trackFill = useRef({ started: false, stopped: false });
   const [introOn, setIntroOn] = useState(introEnabled);
   const [ofpModalFlightId, setOfpModalFlightId] = useState(null);
   const [archiveYears, setArchiveYears] = useState([]); // [{ year, flights, residence }] newest first
@@ -420,8 +424,8 @@ export default function FlightSyncSystem() {
       // this device has not turned it off (Data tab).
       const introToday = new Date();
       setIntro((prev) => prev ?? (introEnabled() && yearFlights(flightsData, introToday).length > 0
-        ? { status: 'show', today: introToday, tracks: readTracks() }
-        : { status: 'off' }));
+        ? { status: 'show', today: introToday, tracks: readTracks(), flights: flightsData }
+        : { status: 'off', flights: flightsData }));
       // Fiscal-calendar residency comes from the day panel, not local flights.
       setResidence(residenceData);
       setSettings((prev) => ({ ...prev, ...settingsData }));
@@ -1180,34 +1184,22 @@ export default function FlightSyncSystem() {
   }, [flights, ofpFlightIds, deviceId, notify]);
 
   // ─── YEAR GLOBE INTRO ────────────────────────────────
-  // After the intro, keep one planned track per route on this device, read
-  // from a stored OFP, so the next intro draws real routes instead of direct
-  // lines. One OFP per missing route, one at a time.
+  // After the intro, once per launch, keep one planned track per route on
+  // this device (read from a stored OFP) so the next intro draws real routes.
+  // Skipped when the intro is turned off here.
   useEffect(() => {
-    const withOfp = new Set(ofpFlightIds);
-    if (!intro || intro.status === 'show' || withOfp.size === 0) return undefined;
-    let cancelled = false;
-    (async () => {
-      const have = readTracks();
-      const todo = new Map();
-      for (const f of flights) {
-        if (!withOfp.has(f.id) || !f.departure || !f.arrival) continue;
-        const route = `${toIata(f.departure)}-${toIata(f.arrival)}`;
-        if (!have[route] && !todo.has(route)) todo.set(route, f.id);
-      }
-      for (const [route, id] of todo) {
-        if (cancelled) return;
-        try {
-          const record = await getOFP(id);
-          if (!record?.data) continue;
-          const parsed = await processPdfFile(new Blob([record.data], { type: 'application/pdf' }));
-          saveTrack(route, trackFromText(parsed?.rawTextPreview));
-        } catch { /* unreadable OFP: this route stays a direct line */ }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [intro, ofpFlightIds, flights]);
+    const fill = trackFill.current;
+    fill.stopped = false;
+    return () => { fill.stopped = true; };
+  }, []);
+  useEffect(() => {
+    const ofpIds = new Set(ofpFlightIds);
+    if (!intro || intro.status === 'show' || trackFill.current.started || ofpIds.size === 0 || !introEnabled()) return;
+    trackFill.current.started = true;
+    const readText = async (bytes) => (await pdfToText(new Blob([bytes], { type: 'application/pdf' }))).fullText;
+    fillRouteTracks({ flights: intro.flights, ofpIds, getRecord: getOFP, readText, shouldStop: () => trackFill.current.stopped })
+      .catch((err) => console.warn('[year globe] route tracks:', err));
+  }, [intro, ofpFlightIds]);
 
   const toggleIntro = () => {
     const on = !introOn;
@@ -1431,7 +1423,9 @@ export default function FlightSyncSystem() {
     }}>
       {intro?.status === 'show' && (
         <IntroBoundary onError={() => setIntro((prev) => ({ ...prev, status: 'done' }))}>
-          <YearGlobe flights={flights} today={intro.today} tracks={intro.tracks} onDone={() => setIntro((prev) => ({ ...prev, status: 'done' }))} />
+          <Suspense fallback={<div style={{ position: 'fixed', inset: 0, zIndex: 100000, background: '#060a14' }} />}>
+            <YearGlobe flights={intro.flights} today={intro.today} tracks={intro.tracks} onDone={() => setIntro((prev) => ({ ...prev, status: 'done' }))} />
+          </Suspense>
         </IntroBoundary>
       )}
       {/* ─── NOTIFICATION TOAST ───────────────────────── */}

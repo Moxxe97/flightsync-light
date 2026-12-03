@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
-import YearGlobe, { IntroBoundary } from '../YearGlobe.jsx';
+import YearGlobe from '../YearGlobe.jsx';
+import IntroBoundary from '../IntroBoundary.jsx';
 
 // The year globe intro: this year's flights draw in date order, then the
 // year's totals show and the app opens by itself 3 s later (or at once on
