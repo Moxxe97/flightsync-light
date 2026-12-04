@@ -180,7 +180,7 @@ export default function DashboardTab({
           </div>
 
           <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10, fontWeight: 600, letterSpacing: "0.04em" }}>B787 FLIGHTS — {fiscalYear.year}</div>
+            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10, fontWeight: 600, letterSpacing: "0.04em" }}>FLIGHTS — {fiscalYear.year}</div>
             <div style={{ display: "grid", gap: 6 }}>
               {fiscalYear.flights.slice().sort((a, b) => a.date.localeCompare(b.date)).map((f) => (
                 isMobile ? (
