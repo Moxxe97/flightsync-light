@@ -1535,9 +1535,6 @@ export default function FlightSyncSystem() {
             <h1 style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-0.02em", color: "#f1f5f9" }}>
               Flight Sync System
             </h1>
-            <p style={{ fontSize: 11, color: "#475569", letterSpacing: "0.08em", fontWeight: 500 }}>
-              B787 · {deviceId}
-            </p>
           </div>
         </div>
 
