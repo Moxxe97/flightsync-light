@@ -1536,7 +1536,7 @@ export default function FlightSyncSystem() {
               Flight Sync System
             </h1>
             <p style={{ fontSize: 11, color: "#475569", letterSpacing: "0.08em", fontWeight: 500 }}>
-              AIR CANADA · B787 · {deviceId}
+              B787 · {deviceId}
             </p>
           </div>
         </div>
