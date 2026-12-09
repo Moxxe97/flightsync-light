@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { bpToObjectURL } from '@flightsync/core/idb';
+import PdfPages from './PdfPages';
 
 const IconClose = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -89,11 +90,9 @@ export default function BoardingPassModal({ pass, onClose }) {
               <div style={{ width: 32, height: 32, border: '3px solid rgba(99,179,237,0.2)', borderTop: '3px solid #63b3ed', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto' }} />
             </div>
           ) : pass.fileType === 'application/pdf' ? (
-            <iframe
-              src={url}
-              style={{ width: '100%', height: '100%', border: 'none', minHeight: 500 }}
-              title={pass.fileName}
-            />
+            // Never an <iframe>: Android WebView has no PDF renderer — it
+            // shows a blank frame. PdfPages rasterizes with pdfjs instead.
+            <PdfPages bytes={pass.data} errorText="Boarding pass could not be rendered." />
           ) : (
             <img
               src={url}

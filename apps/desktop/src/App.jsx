@@ -178,6 +178,18 @@ export default function FlightSyncSystem() {
 
   useEffect(() => { refreshBoardingPassDates(); }, []);
 
+  // Local pass edits (DayPanel add/delete) must also reach Drive: passes live
+  // only in IndexedDB and travel through the backup's boarding-passes mirror,
+  // but the auto-backup schedulers watch flights/residence/settings — not the
+  // IDB store. A revision counter bumped on each local pass change joins the
+  // schedulers' deps so a pass-only session still backs up. Restores don't
+  // bump it: what they add just came FROM a backup.
+  const [passesRev, setPassesRev] = useState(0);
+  const handlePassesChanged = useCallback(() => {
+    setPassesRev((r) => r + 1);
+    return refreshBoardingPassDates();
+  }, [refreshBoardingPassDates]);
+
   // ─── OFP FLIGHT IDS ──────────────────────────────────
   const refreshOFPIds = useCallback(async () => {
     const ids = await getAllOFPFlightIds();
@@ -664,7 +676,7 @@ export default function FlightSyncSystem() {
     clearTimeout(backupTimerRef.current);
     backupTimerRef.current = setTimeout(() => { runDriveBackup({}); }, AUTO_BACKUP_DELAY_MS);
     return () => clearTimeout(backupTimerRef.current);
-  }, [flights, residence, settings, archiveYears, authUser, isLoading, runDriveBackup]);
+  }, [flights, residence, settings, archiveYears, passesRev, authUser, isLoading, runDriveBackup]);
 
   // Clear the pending status-reset timeout on unmount (App never unmounts in
   // practice, but this keeps the timer from firing into a torn-down tree).
@@ -699,7 +711,7 @@ export default function FlightSyncSystem() {
     clearTimeout(folderBackupTimerRef.current);
     folderBackupTimerRef.current = setTimeout(() => { runFolderBackupNow(); }, AUTO_BACKUP_DELAY_MS);
     return () => clearTimeout(folderBackupTimerRef.current);
-  }, [flights, residence, settings, archiveYears, isLoading, runFolderBackupNow]);
+  }, [flights, residence, settings, archiveYears, passesRev, isLoading, runFolderBackupNow]);
 
   // ─── FOLDER PICKER ───────────────────────────────────
   const chooseBackupFolder = async () => {
@@ -1664,7 +1676,7 @@ export default function FlightSyncSystem() {
           readOnly={isArchiveView}
           onSaveDay={handleDayPanelSave}
           onOpenPass={(bp) => setViewingPass(bp)}
-          onPassesChanged={refreshBoardingPassDates}
+          onPassesChanged={handlePassesChanged}
           onClose={() => setDayPanelDate(null)}
         />
       )}
