@@ -20,6 +20,8 @@ export default function DataTab({
   onRescoreOfps,
   introOn = true,
   onToggleIntro,
+  payReminderOn = true,
+  onTogglePayReminder,
   rescoreBusy = null,
   exportToCSV,
   handleExportICS,
@@ -79,6 +81,20 @@ export default function DataTab({
               }}
             >
               {introOn ? "Year globe at startup: on" : "Year globe at startup: off"}
+            </button>
+          )}
+          {onTogglePayReminder && (
+            <button
+              onClick={onTogglePayReminder}
+              aria-pressed={payReminderOn}
+              title="Remind on the Dashboard when a month's pay summary hasn't been imported (this device only)"
+              style={{
+                background: "none", border: "1px solid #1e3a5f", borderRadius: 6,
+                color: payReminderOn ? "#f59e0b" : "#64748b", cursor: "pointer",
+                padding: "5px 10px", fontSize: 11, opacity: 0.8,
+              }}
+            >
+              {payReminderOn ? "Pay-summary reminder: on" : "Pay-summary reminder: off"}
             </button>
           )}
         </div>

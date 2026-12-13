@@ -15,7 +15,7 @@ import { firstOpenYear, isClosedYear } from './utils/yearWindow';
 import { yearFlights, readTracks, fillRouteTracks, introEnabled, setIntroEnabled } from './utils/yearGlobe';
 import { pdfToText } from '@flightsync/core/parsing';
 import IntroBoundary from './components/IntroBoundary';
-import { pendingPaySummaryMonths } from './utils/paySummaryReminder';
+import { pendingPaySummaryMonths, reminderEnabled, setReminderEnabled } from './utils/paySummaryReminder';
 import { getAllBoardingPassDates } from '@flightsync/core/idb';
 import { onAuthChanged, signOut, signInWithGoogle } from './utils/cloudAuth';
 import ConfirmModal from './components/ConfirmModal';
@@ -157,6 +157,7 @@ export default function FlightSyncSystem() {
   const [intro, setIntro] = useState(null);
   const trackFill = useRef({ started: false, stopped: false });
   const [introOn, setIntroOn] = useState(introEnabled);
+  const [payReminderOn, setPayReminderOn] = useState(reminderEnabled);
   const [ofpModalFlightId, setOfpModalFlightId] = useState(null);
   const [archiveYears, setArchiveYears] = useState([]); // [{ year, flights, residence }] newest first
   const [migrationDone, setMigrationDone] = useState(false); // gate auto-archive until the ls→idb migration completes
@@ -1220,6 +1221,13 @@ export default function FlightSyncSystem() {
     notify(on ? 'The year globe will show when the app opens' : 'Year globe turned off on this device', 'success');
   };
 
+  const togglePayReminder = () => {
+    const on = !payReminderOn;
+    setReminderEnabled(on);
+    setPayReminderOn(on);
+    notify(on ? 'Pay-summary reminder turned back on' : 'Pay-summary reminder turned off on this device', 'success');
+  };
+
   // ─── COMPUTED VALUES ─────────────────────────────────
   // Every view shows exactly one year. Live storage holds last year's rows
   // until March 1, so rows are picked by date; a closed year is read-only.
@@ -1324,6 +1332,7 @@ export default function FlightSyncSystem() {
           hasAnyData={hasAnyData}
           pendingSummaryMonths={isArchiveView ? [] : pendingSummaryMonths}
           onImportSummary={openPaySummaryImport}
+          payReminderOn={payReminderOn}
         />
       )}
 
@@ -1392,6 +1401,8 @@ export default function FlightSyncSystem() {
           rescoreBusy={rescoreBusy}
           introOn={introOn}
           onToggleIntro={toggleIntro}
+          payReminderOn={payReminderOn}
+          onTogglePayReminder={togglePayReminder}
           exportToCSV={exportToCSV}
           handleExportICS={handleExportICS}
         />
