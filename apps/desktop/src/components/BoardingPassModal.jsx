@@ -44,7 +44,9 @@ export default function BoardingPassModal({ pass, onClose }) {
       style={{
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 1000, padding: 20,
+        // Above DayPanel (100000): the panel stays open when a pass is
+        // tapped, so a lower z-index hides the viewer behind it.
+        zIndex: 100001, padding: 20,
       }}
     >
       <div
