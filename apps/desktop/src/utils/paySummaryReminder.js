@@ -48,3 +48,19 @@ export function describePendingMonths(months) {
   const range = yearOf(a) === yearOf(b) ? `${nameOf(a)} to ${label(b)}` : `${label(a)} to ${label(b)}`;
   return `${months.length} months (${range})`;
 }
+
+// Per-device off switch (Data tab). Mirrors the year-globe switch: the key
+// lives only in this device's localStorage, never in backups or exports, so
+// a restore from another device can't flip the preference here.
+export const REMINDER_KEY = 'fsl-pay-reminder';
+
+export function reminderEnabled() {
+  try { return localStorage.getItem(REMINDER_KEY) !== 'off'; } catch { return true; }
+}
+
+export function setReminderEnabled(on) {
+  try {
+    if (on) localStorage.removeItem(REMINDER_KEY);
+    else localStorage.setItem(REMINDER_KEY, 'off');
+  } catch { /* refused storage: the setting lasts until the app closes */ }
+}

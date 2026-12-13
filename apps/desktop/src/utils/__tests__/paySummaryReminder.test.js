@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
-import { pendingPaySummaryMonths, describePendingMonths } from '../paySummaryReminder';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  pendingPaySummaryMonths, describePendingMonths,
+  REMINDER_KEY, reminderEnabled, setReminderEnabled,
+} from '../paySummaryReminder';
 
 // A month's pay summary is due from the 15th of the following month (summaries
 // arrive 10–24 days after month end). A month is done once any of its flights
@@ -41,5 +44,35 @@ describe('describePendingMonths', () => {
     expect(describePendingMonths(['2026-09', '2026-10'])).toBe('September and October 2026');
     expect(describePendingMonths(['2026-01', '2026-02', '2026-03', '2026-05'])).toBe('4 months (January to May 2026)');
     expect(describePendingMonths(['2025-12', '2026-01'])).toBe('December 2025 and January 2026');
+  });
+});
+
+// The off switch is a per-device preference (like the year-globe one): it
+// must never reach backups, and refused storage must leave the reminder on.
+describe('reminder off switch', () => {
+  it('is on by default', () => {
+    localStorage.removeItem(REMINDER_KEY);
+    expect(reminderEnabled()).toBe(true);
+  });
+
+  it('is off after setReminderEnabled(false) and the key holds "off"', () => {
+    setReminderEnabled(false);
+    expect(reminderEnabled()).toBe(false);
+    expect(localStorage.getItem(REMINDER_KEY)).toBe('off');
+  });
+
+  it('setReminderEnabled(true) removes the key', () => {
+    setReminderEnabled(false);
+    setReminderEnabled(true);
+    expect(localStorage.getItem(REMINDER_KEY)).toBeNull();
+    expect(reminderEnabled()).toBe(true);
+  });
+
+  it('defaults to on and does not throw when storage is refused', () => {
+    const g = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    const s = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    expect(reminderEnabled()).toBe(true);
+    expect(() => setReminderEnabled(false)).not.toThrow();
+    g.mockRestore(); s.mockRestore();
   });
 });
