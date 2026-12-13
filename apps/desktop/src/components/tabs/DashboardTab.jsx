@@ -26,6 +26,7 @@ export default function DashboardTab({
   readOnly = false,
   pendingSummaryMonths = [],
   onImportSummary,
+  payReminderOn = true,
   hasAnyData = false,
 }) {
   const hasYearData = flights.length > 0 || residence.length > 0;
@@ -36,7 +37,7 @@ export default function DashboardTab({
 
   return (
     <div style={{ animation: "fadeIn 0.3s ease" }}>
-      {!readOnly && <PaySummaryReminder months={pendingSummaryMonths} onImport={onImportSummary} />}
+      {!readOnly && payReminderOn && <PaySummaryReminder months={pendingSummaryMonths} onImport={onImportSummary} />}
       {!readOnly && !hasAnyData && (
         <div className="card" style={{ marginBottom: 24, padding: 32, background: "linear-gradient(135deg, #1e3a5f 0%, #0f2340 100%)", border: "1px solid #2a4a6f" }}>
           <div style={{ fontSize: 28, fontWeight: 700, color: "#f1f5f9", marginBottom: 10, textAlign: "center" }}>Welcome to FlightSync Light</div>
